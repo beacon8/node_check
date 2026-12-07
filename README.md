@@ -171,7 +171,7 @@ sudo systemctl restart nodecheck-agent
 
 - 数据目录不在回滚范围内，也不会被删除；如需彻底卸载，先备份 `agent.db` 再手工删除 unit、`/etc/nodecheck-agent`、`/opt/nodecheck-agent` 和 `/var/lib/nodecheck-agent`。首版不提供自动卸载。
 
-**GitHub Release**：推送 `v0.2.0` 形式的 tag 会触发 `.github/workflows/release.yml`，在 Ubuntu 上跑 `with_utls` 测试、构建双架构资产、校验 SHA256 并创建 Release。也可本地执行 `VERSION=0.2.0 REPO=beacon8/node_check ./scripts/build-release.sh` 后手工上传。远端为 **https://github.com/beacon8/node_check**（public）；推送 `v0.2.0` tag 后由 Actions 构建并发布 Release。发布后请以 Release 页面的 `SHA256SUMS` 为准，不要使用本地临时构建的哈希。
+**GitHub Release**：推送 `v0.2.0` 形式的 tag 会触发 `.github/workflows/release.yml`，在 Ubuntu 上跑 `with_utls` 测试、构建双架构资产、校验 SHA256 并创建 Release。也可本地执行 `VERSION=0.2.0 REPO=beacon8/node_check ./scripts/build-release.sh` 后手工上传。远端为 **https://github.com/beacon8/node_check**（public）；`v0.2.0` 已通过 Actions 发布：**https://github.com/beacon8/node_check/releases/tag/v0.2.0**。请以 Release 页面的 `SHA256SUMS` 为准，不要使用本地临时构建的哈希。
 
 公开仓库的 Release 资产可直接被目标机 `curl` 下载；私有仓库的 Release 资产需要认证，安装脚本本身不读取 GitHub 凭据，私有场景应改为内网分发或由管理员先下载再执行本地 `install.sh`。
 
@@ -182,7 +182,7 @@ cd dist/release/v0.2.0
 sha256sum -c SHA256SUMS     # macOS 用 shasum -a 256 -c SHA256SUMS
 ```
 
-本地已用 Debian 12 + systemd 临时环境实测 amd64/arm64 安装与首单；arm64 另外实测重装保留状态、SHA256 失败、版本不符、启动端口冲突三条回滚路径。发行包使用固定 mtime/owner 与 `gzip -n`，同源码重复构建的 tar.gz 哈希一致。
+本地已用 Debian 12 + systemd 临时环境实测 amd64/arm64 安装与首单；arm64 另外实测重装保留状态、SHA256 失败、版本不符、启动端口冲突三条回滚路径。v0.2.0 Release 发布后，已从真实 GitHub URL 在 amd64/arm64 临时 Linux 下载并安装成功，`SHA256SUMS` 全部匹配；arm64 重装保留 `AGENT_ID`、Token 和 DB inode。发行包使用固定 mtime/owner 与 `gzip -n`，同源码重复构建的 tar.gz 哈希一致。
 
 ## 3. 支持范围
 

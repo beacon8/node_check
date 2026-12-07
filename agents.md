@@ -2,8 +2,8 @@
 
 > 本文件是后续开发 Agent 的唯一进度入口。开始任何工作前先读本文件，核对仓库实际状态，再接着上次进度做；不要凭记忆假定已完成。
 
-- 最后更新：2026-12-08 05:40 CST
-- 当前阶段：阶段 6（管理员新增→安装→验证→手动启用→首次建单闭环、Linux systemd 发行；GitHub `beacon8/node_check` Release 验证进行中）
+- 最后更新：2026-12-08 05:48 CST
+- 当前阶段：阶段 7（`beacon8/node_check` 公开仓库已推送，`v0.2.0` Release 已发布并完成真实下载/双架构安装验证）
 - 工作区：`node_check`（首次检查时为空目录，不是 Git 仓库，也没有已有业务系统代码）
 
 ## 一、项目目标
@@ -87,7 +87,8 @@
 | 业务后端对接示例 | 已验证 | 转发、归属、管理员筛选、Agent 管理/测试/停用；仅示例 |
 | 业务前端页面（Ant Design） | 已验证 | `web/` React 18 + antd 5 演示控制台，同源托管；用户页/管理页已浏览器实测。生产迁入现有前端仓库为待联调 |
 | 管理员新增→安装→验证→首次建单 | 已验证 | 新增即校验 /info+AGENT_ID，失败停用并给安装命令；修正后测试成功仍需手动启用；Docker systemd Agent 实测首单 |
-| Linux systemd 安装/发行 | 已验证（amd64/arm64 运行时） | `install.sh` 固定版本、SHA256、with_utls、受限权限、重装保留状态、校验/启动失败回滚；GitHub Release 流程已写，远端未配置 |
+| Linux systemd 安装/发行 | 已验证（amd64/arm64 运行时 + v0.2.0 Release 真实下载） | `install.sh` 固定版本、SHA256、with_utls、受限权限、重装保留状态、校验/启动失败回滚；Release 已发布并双架构实测 |
+| GitHub Release v0.2.0 | 已验证 | `beacon8/node_check` public；Actions 运行成功；真实下载资产 SHA256 全匹配；amd64/arm64 临时 Linux 从 Release URL 安装成功 |
 | 登录与权限联调 | 待联调 | 示例用 `X-User-Id`；需接入现有业务系统 |
 | 验收场景 1-5 | 已验证 | 自动化 + 真实二进制手工验证，详见下方记录 |
 | README / 部署与调用说明 | 已实现 | `README.md` |
@@ -288,6 +289,26 @@
 - 剩余：推送 `v0.2.0` 并验证 Release 真实下载；生产仍需替换 `X-User-Id`、加密存储 Token、接入现有前端/登录权限。
 - 技术决定：新 Agent 验证失败时强制 `enabled=false`，不自动启用；安装命令的 Token 输入使用 `read -s`（优先 `/dev/tty`，无 TTY 回退 stdin），不使用 `curl | bash`；发行脚本注入固定版本，安装脚本同时校验二进制版本和 `/info` 版本；回滚备份放 `/var/backups/nodecheck-agent/<时间戳>`，数据目录不在回滚范围。
 
+
+### 2026-12-08 v0.2.0 发布与真实下载验证
+
+- 完成：确认远端为 `beacon8/node_check`（public），创建仓库并推送 `main` 与 `v0.2.0` tag；GitHub Actions 运行 `47925985444` 成功（2m57s），发布 **https://github.com/beacon8/node_check/releases/tag/v0.2.0**。
+- 验证：
+  - `gh release view` 确认 5 个资产均为 uploaded，非 draft/prerelease。
+  - 用 `curl -fL` 从真实 Release URL 下载 `install.sh`、`SHA256SUMS`、amd64/arm64 tar.gz、`version.txt`；`shasum -a 256 -c SHA256SUMS` 全部 OK。
+  - Release 版 `install.sh` 内置 `DEFAULT_VERSION="0.2.0"`、`DEFAULT_REPO="beacon8/node_check"`。
+  - Debian 12 + systemd arm64（Docker privileged）：仅用 `--agent-id gh-arm64 --listen 0.0.0.0:8787` 从 GitHub 真实下载安装成功，`/health`、`/info` 返回 `agent_id=gh-arm64`、`version=0.2.0`；权限符合预期。重装后 DB inode、`AGENT_ID`、Token 保留，服务 active。
+  - Debian 12 + systemd amd64（Docker qemu）：从 GitHub 真实下载安装成功，`/health` 返回 `gh-amd64`、`0.2.0`。首次运行时 qemu 下 `-version` 偶发空输出，安装脚本在停旧服务前安全退出；重试后成功，非真实 amd64 硬件问题，但说明安装失败会保留旧服务/不产生半安装。
+- Release SHA256（以 Release 的 `SHA256SUMS` 为准）：
+  - `install.sh` `ea094f3e0509ccddab59eb9b4f35f65430cf4930fd12aecbdff6a46787b67726`
+  - `nodecheck-agent-linux-amd64.tar.gz` `93c6b95f83b09a7532a1613fac93e5f272081f34183200edf81cc80b46f15c00`
+  - `nodecheck-agent-linux-arm64.tar.gz` `2f6b697ee0e2f0beaf7e9a3f483410267f750ca6bc512977504ccf9cbe1a53d1`
+  - `SHA256SUMS` `7862848e588b21409440e6f6365c47ec35fcb8b6956b4202cb350aaec1d9dd95`
+  - `version.txt` `1f930dd1f133c1f97a94fe3acb8db34372cf4c01ffdb2b3ff4ca72f9494121e9`
+- 实际结果：v0.2.0 已公开发布，真实下载校验通过，amd64/arm64 均能按固定版本安装。工作树与远端 `main` 同步；`v0.2.0` tag 指向发布提交。
+- 剩余：生产 Agent 部署仍要换 Token、TLS/内网反代、加密保存业务侧 Token；现有业务系统登录/权限和前端迁入仍待联调。
+- 技术决定：Release 资产作为唯一可信来源；本地 `dist/` 仅是构建缓存，不提交。Release 版 install.sh 由构建脚本注入仓库名，管理员用 `--agent-id` 即可从固定版本安装，Token 仍只在目标终端隐藏输入。
+
 ## 七、验收场景实际结果
 
 | # | 场景 | 验证方式 | 实际结果 |
@@ -303,7 +324,7 @@
 - **演示前端已实现，生产仍需迁入**：`web/` 已用 React 18 + antd 5 完成用户检测、任务/进度/结果、管理员筛选和 Agent 管理页，并由示例后端同源托管；生产应迁入现有业务系统前端仓库，复用其路由、主题、构建和部署规范。
 - **登录与权限未联调**：演示前端和业务示例通过 `X-User-Id` 模拟身份，必须替换为现有业务系统会话/权限中间件；任务归属校验逻辑可复用 `internal/bizdemo/server.go`。
 - **生产化事项**：Agent Token 在示例库中明文保存，生产需按现有规范加密；Agent 应置于内网/TLS 反代后；需补充任务历史清理策略和监控。
-- **发行状态**：远端已确认为 `beacon8/node_check`（public）；`install.sh` 和本地 SHA256 已验证，正在推送 `v0.2.0` 并验证真实 GitHub Release 下载。
+- **发行状态**：`beacon8/node_check` 为 public；`v0.2.0` 已发布并完成真实下载/双架构安装验证，Release 见 https://github.com/beacon8/node_check/releases/tag/v0.2.0。
 - **架构实测差异**：amd64/arm64 Linux systemd 均已运行时实测首次安装与首单；arm64 还实测了重装、SHA/版本/启动失败回滚；amd64 重装已复测，回滚路径未在 amd64 重复跑。
 - **DNS 缓存**：固定 5 分钟、优先 IPv4、取首个地址，未做 TTL 化和多 A 记录失败切换。
 - **Understand 图谱**：已生成 `.ua/knowledge-graph.json` 并可本地浏览；节点摘要为结构提取 + 归纳，不是逐文件 LLM 审计；dashboard 依赖本机插件构建产物。
@@ -315,7 +336,7 @@
 
 上一版“下一步”1-7（链接解析、检测、Agent API、业务示例、验收、README）均已完成；阶段 6 完成管理员安装闭环和 Linux 发行工程。剩余：
 
-1. **GitHub Release 验证（进行中）**：远端 `beacon8/node_check`（public）；推送 `main` 与 `v0.2.0` tag，等待 Actions 完成，下载 Release 资产执行 `sha256sum -c SHA256SUMS`，并用 `install.sh` 从真实 GitHub URL 安装到临时 Linux 验证。
+1. **GitHub Release（已完成）**：`v0.2.0` 已发布；后续版本继续沿用 tag + Actions 流程，发布后验证 `SHA256SUMS` 与真实下载。
 2. **前端页面迁入**：把 `web/` 的演示页面迁入现有业务系统的 React + antd 或 Vue + ant-design-vue 工程：
    - 用户：服务器选择、节点多行输入、模式/并发表单、任务列表、进度轮询、按 `index` 更新的逐条结果表。
    - 管理员：全部任务表格 + 用户/Agent 筛选、Agent 新增/编辑弹窗、测试连接、启停开关、可达性/最近检查/任务数（未知显示“—”而非 0）。

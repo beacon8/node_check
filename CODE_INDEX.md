@@ -330,4 +330,5 @@ App (ConfigProvider + AntApp)
   - 产物：`dist/release/v<version>/`，含双架构 tar.gz、`install.sh`、`SHA256SUMS`、`version.txt`。
   - 发布版 `install.sh` 会注入 `DEFAULT_VERSION` 和 `DEFAULT_REPO`。
 - `.github/workflows/release.yml`：`v*` tag → `go test -tags with_utls ./...` → build → `sha256sum -c` → `gh release create`。
+- 已发布版本：`v0.2.0`，仓库 `beacon8/node_check`，Release `https://github.com/beacon8/node_check/releases/tag/v0.2.0`。
 - 回滚手册见 README 的“回滚”小节；发行未完成时不得把本地 SHA 当作线上 Release 校验值。
