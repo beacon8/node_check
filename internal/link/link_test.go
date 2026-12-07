@@ -166,8 +166,9 @@ func TestParseRejects(t *testing.T) {
 	}{
 		{"bare ip port", "1.2.3.4:443", CodeInvalidLink},
 		{"bare domain port", "example.com:443", CodeInvalidLink},
-		{"unsupported protocol", "http://example.com:80", CodeUnsupportedProtocol},
-		{"trojan unsupported", "trojan://pass@example.com:443", CodeUnsupportedProtocol},
+		{"unsupported protocol", "foo://example.com:80", CodeUnsupportedProtocol},
+		{"ss plugin unsupported", "ss://YWVzLTEyOC1nY206cGFzcw@example.com:8388?plugin=obfs-local", CodeInvalidLink},
+		{"trojan missing password", "trojan://example.com:443", CodeInvalidLink},
 		{"empty", "   ", CodeInvalidLink},
 		{"vless missing uuid", "vless://example.com:443?security=tls", CodeInvalidLink},
 		{"vless bad uuid", "vless://not-a-uuid@example.com:443", CodeInvalidLink},
@@ -284,5 +285,109 @@ func TestParseVMessURIRejects(t *testing.T) {
 				t.Fatalf("code = %s", parseErr.Code)
 			}
 		})
+	}
+}
+
+func TestParseShadowsocks(t *testing.T) {
+	userinfo := base64.RawURLEncoding.EncodeToString([]byte("aes-128-gcm:test-password"))
+	for name, raw := range map[string]string{
+		"sip002": "ss://" + userinfo + "@example.com:8388#SS-1",
+		"legacy": "ss://" + base64.StdEncoding.EncodeToString([]byte("aes-128-gcm:test-password@example.com:8388")) + "#SS-2",
+	} {
+		t.Run(name, func(t *testing.T) {
+			node, parseErr := Parse(1, raw)
+			if parseErr != nil {
+				t.Fatalf("parse: %v", parseErr)
+			}
+			if node.Protocol != ProtocolShadowsocks || node.Server != "example.com" || node.Port != 8388 {
+				t.Fatalf("node = %+v", node)
+			}
+			options, ok := node.Outbound.Options.(*option.ShadowsocksOutboundOptions)
+			if !ok {
+				t.Fatalf("options = %T", node.Outbound.Options)
+			}
+			if options.Method != "aes-128-gcm" || options.Password != "test-password" {
+				t.Fatalf("options = %+v", options)
+			}
+			if strings.Contains(node.Redacted, "test-password") {
+				t.Fatalf("redacted leaks password: %s", node.Redacted)
+			}
+		})
+	}
+}
+
+func TestParseHTTPAndHTTPS(t *testing.T) {
+	cases := []struct {
+		raw      string
+		protocol string
+		tls      bool
+		user     string
+		pass     string
+	}{
+		{"http://example.com:8080", ProtocolHTTP, false, "", ""},
+		{"http://user:p%40ss@example.com:8080#HTTP", ProtocolHTTP, false, "user", "p@ss"},
+		{"https://example.com:8443?sni=proxy.example.com&allowInsecure=1", ProtocolHTTPS, true, "", ""},
+	}
+	for _, tc := range cases {
+		node, parseErr := Parse(1, tc.raw)
+		if parseErr != nil {
+			t.Fatalf("parse %s: %v", tc.raw, parseErr)
+		}
+		if node.Protocol != tc.protocol || node.Security != map[bool]string{true: "tls", false: "none"}[tc.tls] {
+			t.Fatalf("node = %+v", node)
+		}
+		options, ok := node.Outbound.Options.(*option.HTTPOutboundOptions)
+		if !ok {
+			t.Fatalf("options = %T", node.Outbound.Options)
+		}
+		if (options.TLS != nil) != tc.tls {
+			t.Fatalf("tls = %+v", options.TLS)
+		}
+		if options.Username != tc.user || options.Password != tc.pass {
+			t.Fatalf("credentials = %q/%q", options.Username, options.Password)
+		}
+	}
+}
+
+func TestParseTrojanAnyTLSHysteria2TUIC(t *testing.T) {
+	trojan, parseErr := Parse(1, "trojan://p%40ss@example.com:443?security=tls&sni=example.com&type=ws&path=%2Fws#T")
+	if parseErr != nil {
+		t.Fatalf("trojan: %v", parseErr)
+	}
+	if trojan.Protocol != ProtocolTrojan || trojan.Security != "tls" || trojan.Transport != "ws" {
+		t.Fatalf("trojan node = %+v", trojan)
+	}
+	if _, ok := trojan.Outbound.Options.(*option.TrojanOutboundOptions); !ok {
+		t.Fatalf("trojan options = %T", trojan.Outbound.Options)
+	}
+
+	anytls, parseErr := Parse(2, "anytls://p%40ss@example.com:443?sni=example.com&allowInsecure=1#A")
+	if parseErr != nil {
+		t.Fatalf("anytls: %v", parseErr)
+	}
+	if anytls.Protocol != ProtocolAnyTLS || !anytls.Outbound.Options.(*option.AnyTLSOutboundOptions).TLS.Enabled {
+		t.Fatalf("anytls node = %+v", anytls)
+	}
+
+	hy2, parseErr := Parse(3, "hysteria2://p%40ss@example.com:443?sni=example.com&insecure=1#H")
+	if parseErr != nil {
+		t.Fatalf("hysteria2: %v", parseErr)
+	}
+	if hy2.Protocol != ProtocolHysteria2 || !hy2.UDPOnly {
+		t.Fatalf("hysteria2 node = %+v", hy2)
+	}
+	if _, ok := hy2.Outbound.Options.(*option.Hysteria2OutboundOptions); !ok {
+		t.Fatalf("hysteria2 options = %T", hy2.Outbound.Options)
+	}
+
+	tuic, parseErr := Parse(4, "tuic://"+testUUID+":pass@example.com:443?congestion_control=bbr&sni=example.com#TUIC")
+	if parseErr != nil {
+		t.Fatalf("tuic: %v", parseErr)
+	}
+	if tuic.Protocol != ProtocolTUIC || !tuic.UDPOnly {
+		t.Fatalf("tuic node = %+v", tuic)
+	}
+	if _, ok := tuic.Outbound.Options.(*option.TUICOutboundOptions); !ok {
+		t.Fatalf("tuic options = %T", tuic.Outbound.Options)
 	}
 }

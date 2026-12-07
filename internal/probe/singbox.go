@@ -13,7 +13,13 @@ import (
 	"github.com/sagernet/sing-box/dns"
 	"github.com/sagernet/sing-box/dns/transport/local"
 	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing-box/protocol/anytls"
+	"github.com/sagernet/sing-box/protocol/http"
+	"github.com/sagernet/sing-box/protocol/hysteria2"
+	"github.com/sagernet/sing-box/protocol/shadowsocks"
 	"github.com/sagernet/sing-box/protocol/socks"
+	"github.com/sagernet/sing-box/protocol/trojan"
+	"github.com/sagernet/sing-box/protocol/tuic"
 	"github.com/sagernet/sing-box/protocol/vless"
 	"github.com/sagernet/sing-box/protocol/vmess"
 )
@@ -32,6 +38,12 @@ func singboxBaseContext() context.Context {
 		vless.RegisterOutbound(outboundRegistry)
 		vmess.RegisterOutbound(outboundRegistry)
 		socks.RegisterOutbound(outboundRegistry)
+		shadowsocks.RegisterOutbound(outboundRegistry)
+		http.RegisterOutbound(outboundRegistry)
+		trojan.RegisterOutbound(outboundRegistry)
+		anytls.RegisterOutbound(outboundRegistry)
+		hysteria2.RegisterOutbound(outboundRegistry)
+		tuic.RegisterOutbound(outboundRegistry)
 		endpointRegistry := endpoint.NewRegistry()
 		dnsRegistry := dns.NewTransportRegistry()
 		local.RegisterTransport(dnsRegistry)

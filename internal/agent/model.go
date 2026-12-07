@@ -38,16 +38,20 @@ const (
 	CodeUnsupportedProtocol = "unsupported_protocol"
 	CodeInterrupted         = "interrupted"
 	CodeInternalError       = "internal_error"
+	CodeNotApplicable       = "not_applicable"
+	CodeBlockedTarget       = "blocked_target"
 )
 
 type Result struct {
-	Index    int    `json:"index"`
-	Protocol string `json:"protocol,omitempty"`
-	Name     string `json:"name,omitempty"`
-	Server   string `json:"server,omitempty"`
-	Port     uint16 `json:"port,omitempty"`
-	Input    string `json:"input,omitempty"` // 已脱敏，不含 UUID/密码
-	OK       bool   `json:"ok"`
+	Index     int    `json:"index"`
+	Protocol  string `json:"protocol,omitempty"`
+	Transport string `json:"transport,omitempty"`
+	Security  string `json:"security,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Server    string `json:"server,omitempty"`
+	Port      uint16 `json:"port,omitempty"`
+	Input     string `json:"input,omitempty"` // 已脱敏，不含 UUID/密码
+	OK        bool   `json:"ok"`
 
 	ErrorCode string `json:"error_code,omitempty"`
 	Error     string `json:"error,omitempty"`

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -35,6 +36,7 @@ func run() error {
 		proxyTimeout       = flag.Duration("proxy-timeout", envDuration("AGENT_PROXY_TIMEOUT", probe.DefaultProxyTimeout), "单节点代理检测超时")
 		dnsServer          = flag.String("dns", envOr("AGENT_DNS", probe.DefaultDNSServer), "解析节点入口域名使用的 DNS 服务器")
 		samples            = flag.Int("samples", envInt("AGENT_SAMPLES", probe.DefaultSamples), "每个节点延迟采样次数，取最低值")
+		allowPrivate       = flag.Bool("allow-private-targets", envBool("AGENT_ALLOW_PRIVATE_TARGETS", false), "仅受控测试：允许拨号私网/回环目标（生产禁止）")
 		defaultConcurrency = flag.Int("default-concurrency", envInt("AGENT_DEFAULT_CONCURRENCY", agent.DefaultConcurrency), "默认节点并发数")
 		maxConcurrency     = flag.Int("max-concurrency", envInt("AGENT_MAX_CONCURRENCY", agent.DefaultMaxConcurrency), "允许的最大节点并发数")
 		maxActiveJobs      = flag.Int("max-active-jobs", envInt("AGENT_MAX_ACTIVE_JOBS", agent.DefaultMaxActiveJobs), "同时执行的任务数，其余排队")
@@ -67,11 +69,12 @@ func run() error {
 	slog.SetDefault(logger)
 
 	checker, err := probe.NewWithOptions(probe.Options{
-		TestURL:      *testURL,
-		TCPTimeout:   *tcpTimeout,
-		ProxyTimeout: *proxyTimeout,
-		DNSServer:    *dnsServer,
-		Samples:      *samples,
+		TestURL:             *testURL,
+		TCPTimeout:          *tcpTimeout,
+		ProxyTimeout:        *proxyTimeout,
+		DNSServer:           *dnsServer,
+		Samples:             *samples,
+		AllowPrivateTargets: *allowPrivate,
 	})
 	if err != nil {
 		return err
@@ -120,6 +123,7 @@ func run() error {
 		"default_concurrency", *defaultConcurrency,
 		"max_concurrency", *maxConcurrency,
 		"max_active_jobs", *maxActiveJobs,
+		"allow_private_targets", *allowPrivate,
 	)
 	return server.Serve(ctx, *listen)
 }
@@ -141,6 +145,21 @@ func envInt(key string, fallback int) int {
 		return fallback
 	}
 	return parsed
+}
+
+func envBool(key string, fallback bool) bool {
+	value, ok := os.LookupEnv(key)
+	if !ok || value == "" {
+		return fallback
+	}
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return fallback
+	}
 }
 
 func envDuration(key string, fallback time.Duration) time.Duration {

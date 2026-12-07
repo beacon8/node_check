@@ -30,6 +30,20 @@ func newTestServer(t *testing.T) (*httptest.Server, *int32) {
 	return server, &hits
 }
 
+func newTestChecker(t *testing.T, testURL string, tcpTimeout, proxyTimeout time.Duration) *Checker {
+	t.Helper()
+	checker, err := NewWithOptions(Options{
+		TestURL:             testURL,
+		TCPTimeout:          tcpTimeout,
+		ProxyTimeout:        proxyTimeout,
+		AllowPrivateTargets: true,
+	})
+	if err != nil {
+		t.Fatalf("new checker: %v", err)
+	}
+	return checker
+}
+
 func mustParse(t *testing.T, raw string) *link.Node {
 	t.Helper()
 	node, parseErr := link.Parse(1, raw)
@@ -49,7 +63,7 @@ func TestTCPAndSocksProxyRealConnection(t *testing.T) {
 
 	host, port := testutil.ParseHostPort(socks.Addr())
 	node := mustParse(t, fmt.Sprintf("socks5://%s:%d#local", host, port))
-	checker, err := New(httpServer.URL, 2*time.Second, 5*time.Second)
+	checker := newTestChecker(t, httpServer.URL, 2*time.Second, 5*time.Second)
 	if err != nil {
 		t.Fatalf("new checker: %v", err)
 	}
@@ -83,7 +97,7 @@ func TestSocksProxyWithAuth(t *testing.T) {
 	t.Cleanup(socks.Close)
 	host, port := testutil.ParseHostPort(socks.Addr())
 	node := mustParse(t, fmt.Sprintf("socks5://user:p%%40ss@%s:%d", host, port))
-	checker, _ := New(httpServer.URL, 2*time.Second, 5*time.Second)
+	checker := newTestChecker(t, httpServer.URL, 2*time.Second, 5*time.Second)
 	result := checker.Proxy(context.Background(), node)
 	if !result.OK {
 		t.Fatalf("proxy with auth failed: %+v", result)
@@ -103,7 +117,7 @@ func TestTCPReachableButProxyFails(t *testing.T) {
 
 	linkText := fmt.Sprintf("socks5://127.0.0.1:%d", blackhole.Port())
 	node := mustParse(t, linkText)
-	checker, _ := New(httpServer.URL, 2*time.Second, 2*time.Second)
+	checker := newTestChecker(t, httpServer.URL, 2*time.Second, 2*time.Second)
 
 	tcpResult := checker.TCP(context.Background(), node)
 	if !tcpResult.OK {
@@ -129,7 +143,7 @@ func TestProxyTimeoutClassification(t *testing.T) {
 	}
 	t.Cleanup(silent.Close)
 	node := mustParse(t, fmt.Sprintf("socks5://127.0.0.1:%d", silent.Port()))
-	checker, _ := New(httpServer.URL, 2*time.Second, 400*time.Millisecond)
+	checker := newTestChecker(t, httpServer.URL, 2*time.Second, 400*time.Millisecond)
 
 	start := time.Now()
 	result := checker.Proxy(context.Background(), node)
@@ -159,7 +173,7 @@ func TestVLESSProxyRealConnection(t *testing.T) {
 				linkText += "&path=%2Fws&host=example.com"
 			}
 			node := mustParse(t, linkText)
-			checker, _ := New(httpServer.URL, 2*time.Second, 5*time.Second)
+			checker := newTestChecker(t, httpServer.URL, 2*time.Second, 5*time.Second)
 			result := checker.Proxy(context.Background(), node)
 			if !result.OK {
 				t.Fatalf("vless %s proxy failed: %+v", transport, result)
@@ -191,7 +205,7 @@ func TestVMessProxyRealConnection(t *testing.T) {
 			}
 			encoded, _ := json.Marshal(payload)
 			node := mustParse(t, "vmess://"+base64.StdEncoding.EncodeToString(encoded))
-			checker, _ := New(httpServer.URL, 2*time.Second, 5*time.Second)
+			checker := newTestChecker(t, httpServer.URL, 2*time.Second, 5*time.Second)
 			result := checker.Proxy(context.Background(), node)
 			if !result.OK {
 				t.Fatalf("vmess %s proxy failed: %+v", transport, result)
@@ -211,7 +225,7 @@ func TestProxyDoesNotFallBackToDirect(t *testing.T) {
 	}
 	t.Cleanup(silent.Close)
 	node := mustParse(t, fmt.Sprintf("socks5://127.0.0.1:%d", silent.Port()))
-	checker, _ := New(httpServer.URL, 2*time.Second, 400*time.Millisecond)
+	checker := newTestChecker(t, httpServer.URL, 2*time.Second, 400*time.Millisecond)
 	result := checker.Proxy(context.Background(), node)
 	if result.OK {
 		t.Fatalf("proxy must not fall back to direct")
@@ -229,7 +243,7 @@ func TestTCPConnectionRefused(t *testing.T) {
 	port := listener.Addr().(*net.TCPAddr).Port
 	_ = listener.Close()
 	node := mustParse(t, fmt.Sprintf("socks5://127.0.0.1:%d", port))
-	checker, _ := New("http://127.0.0.1:1", 1*time.Second, 1*time.Second)
+	checker := newTestChecker(t, "http://127.0.0.1:1", 1*time.Second, 1*time.Second)
 	result := checker.TCP(context.Background(), node)
 	if result.OK {
 		t.Fatalf("TCP should fail")
@@ -249,7 +263,7 @@ func TestVLESSWebsocketTLSRealConnection(t *testing.T) {
 	linkText := fmt.Sprintf("vless://%s@127.0.0.1:%d?encryption=none&security=tls&sni=example.com&allowInsecure=1&type=ws&path=%%2Fws&host=example.com",
 		testUUID, proxyServer.Port())
 	node := mustParse(t, linkText)
-	checker, _ := New(httpServer.URL, 2*time.Second, 5*time.Second)
+	checker := newTestChecker(t, httpServer.URL, 2*time.Second, 5*time.Second)
 	result := checker.Proxy(context.Background(), node)
 	if !result.OK {
 		t.Fatalf("vless ws+tls proxy failed: %+v", result)
@@ -274,7 +288,7 @@ func TestVMessWebsocketTLSRealConnection(t *testing.T) {
 	}
 	encoded, _ := json.Marshal(payload)
 	node := mustParse(t, "vmess://"+base64.StdEncoding.EncodeToString(encoded))
-	checker, _ := New(httpServer.URL, 2*time.Second, 5*time.Second)
+	checker := newTestChecker(t, httpServer.URL, 2*time.Second, 5*time.Second)
 	result := checker.Proxy(context.Background(), node)
 	if !result.OK {
 		t.Fatalf("vmess ws+tls proxy failed: %+v", result)
@@ -300,7 +314,7 @@ func TestVMessURIProxyRealConnection(t *testing.T) {
 				linkText += "&path=%2Fws&host=example.com"
 			}
 			node := mustParse(t, linkText)
-			checker, _ := New(httpServer.URL, 2*time.Second, 5*time.Second)
+			checker := newTestChecker(t, httpServer.URL, 2*time.Second, 5*time.Second)
 			result := checker.Proxy(context.Background(), node)
 			if !result.OK {
 				t.Fatalf("vmess uri %s proxy failed: %+v", transport, result)
@@ -309,5 +323,131 @@ func TestVMessURIProxyRealConnection(t *testing.T) {
 				t.Fatalf("test URL was not requested")
 			}
 		})
+	}
+}
+
+func TestPrivateTargetsBlockedByDefault(t *testing.T) {
+	checker, err := New("http://127.0.0.1:1", time.Second, time.Second)
+	if err != nil {
+		t.Fatalf("new checker: %v", err)
+	}
+	node := mustParse(t, "socks5://127.0.0.1:1080")
+	result := checker.TCP(context.Background(), node)
+	if result.OK {
+		t.Fatalf("loopback TCP should be blocked")
+	}
+	if !strings.Contains(result.Error, "安全策略") {
+		t.Fatalf("error should mention security policy: %+v", result)
+	}
+	proxyResult := checker.Proxy(context.Background(), node)
+	if proxyResult.OK {
+		t.Fatalf("loopback proxy should be blocked")
+	}
+	if !strings.Contains(proxyResult.Error, "安全策略") {
+		t.Fatalf("proxy error should mention security policy: %+v", proxyResult)
+	}
+}
+
+func TestShadowsocksProxyRealConnection(t *testing.T) {
+	proxyServer, err := testutil.StartLocalShadowsocks("aes-128-gcm", "ss-password")
+	if err != nil {
+		t.Fatalf("start shadowsocks: %v", err)
+	}
+	t.Cleanup(proxyServer.Close)
+	httpServer, hits := newTestServer(t)
+	userinfo := base64.RawURLEncoding.EncodeToString([]byte("aes-128-gcm:ss-password"))
+	node := mustParse(t, fmt.Sprintf("ss://%s@127.0.0.1:%d#ss", userinfo, proxyServer.Port()))
+	checker := newTestChecker(t, httpServer.URL, 2*time.Second, 5*time.Second)
+	result := checker.Proxy(context.Background(), node)
+	if !result.OK {
+		t.Fatalf("ss proxy failed: %+v", result)
+	}
+	if atomic.LoadInt32(hits) == 0 {
+		t.Fatalf("test URL was not requested")
+	}
+}
+
+func TestHTTPProxyRealConnection(t *testing.T) {
+	for _, withTLS := range []bool{false, true} {
+		name := "http"
+		if withTLS {
+			name = "https"
+		}
+		t.Run(name, func(t *testing.T) {
+			proxyServer, err := testutil.StartLocalHTTP("proxy-user", "proxy-pass", withTLS)
+			if err != nil {
+				t.Fatalf("start http proxy: %v", err)
+			}
+			t.Cleanup(proxyServer.Close)
+			httpServer, hits := newTestServer(t)
+			scheme := "http"
+			query := ""
+			if withTLS {
+				scheme = "https"
+				query = "?sni=example.com&allowInsecure=1"
+			}
+			node := mustParse(t, fmt.Sprintf("%s://proxy-user:proxy-pass@127.0.0.1:%d%s#proxy", scheme, proxyServer.Port(), query))
+			checker := newTestChecker(t, httpServer.URL, 2*time.Second, 5*time.Second)
+			result := checker.Proxy(context.Background(), node)
+			if !result.OK {
+				t.Fatalf("%s proxy failed: %+v", name, result)
+			}
+			if atomic.LoadInt32(hits) == 0 {
+				t.Fatalf("test URL was not requested")
+			}
+		})
+	}
+}
+
+func TestTrojanProxyRealConnection(t *testing.T) {
+	proxyServer, err := testutil.StartLocalTrojan("trojan-password")
+	if err != nil {
+		t.Fatalf("start trojan: %v", err)
+	}
+	t.Cleanup(proxyServer.Close)
+	httpServer, hits := newTestServer(t)
+	node := mustParse(t, fmt.Sprintf("trojan://trojan-password@127.0.0.1:%d?security=tls&sni=example.com&allowInsecure=1#trojan", proxyServer.Port()))
+	checker := newTestChecker(t, httpServer.URL, 2*time.Second, 5*time.Second)
+	result := checker.Proxy(context.Background(), node)
+	if !result.OK {
+		t.Fatalf("trojan proxy failed: %+v", result)
+	}
+	if atomic.LoadInt32(hits) == 0 {
+		t.Fatalf("test URL was not requested")
+	}
+}
+
+func TestAnyTLSProxyRealConnection(t *testing.T) {
+	proxyServer, err := testutil.StartLocalAnyTLS("anytls-password")
+	if err != nil {
+		t.Fatalf("start anytls: %v", err)
+	}
+	t.Cleanup(proxyServer.Close)
+	httpServer, hits := newTestServer(t)
+	node := mustParse(t, fmt.Sprintf("anytls://anytls-password@127.0.0.1:%d?sni=example.com&allowInsecure=1#anytls", proxyServer.Port()))
+	checker := newTestChecker(t, httpServer.URL, 2*time.Second, 5*time.Second)
+	result := checker.Proxy(context.Background(), node)
+	if !result.OK {
+		t.Fatalf("anytls proxy failed: %+v", result)
+	}
+	if atomic.LoadInt32(hits) == 0 {
+		t.Fatalf("test URL was not requested")
+	}
+}
+
+func TestDialGuardReflectsAllowPrivateTargets(t *testing.T) {
+	guarded, err := NewWithOptions(Options{TestURL: "http://127.0.0.1:1"})
+	if err != nil {
+		t.Fatalf("guarded checker: %v", err)
+	}
+	if !guarded.DialGuard() {
+		t.Fatalf("default checker must report dial_guard=true")
+	}
+	unguarded, err := NewWithOptions(Options{TestURL: "http://127.0.0.1:1", AllowPrivateTargets: true})
+	if err != nil {
+		t.Fatalf("unguarded checker: %v", err)
+	}
+	if unguarded.DialGuard() {
+		t.Fatalf("allow-private checker must report dial_guard=false")
 	}
 }

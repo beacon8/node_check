@@ -11,25 +11,35 @@ import (
 	"github.com/sagernet/sing-box/option"
 )
 
-// 首版支持的协议。
+// 支持的协议标识。协议名会出现在结果、能力矩阵和错误码中。
 const (
-	ProtocolVLESS  = "vless"
-	ProtocolVMess  = "vmess"
-	ProtocolSOCKS5 = "socks5"
+	ProtocolVLESS       = "vless"
+	ProtocolVMess       = "vmess"
+	ProtocolSOCKS5      = "socks5"
+	ProtocolShadowsocks = "shadowsocks"
+	ProtocolHTTP        = "http"
+	ProtocolHTTPS       = "https"
+	ProtocolTrojan      = "trojan"
+	ProtocolAnyTLS      = "anytls"
+	ProtocolHysteria2   = "hysteria2"
+	ProtocolTUIC        = "tuic"
 )
 
 // Node 是解析成功后的节点。Outbound 直接交给 sing-box 使用。
 // 原始链接只保留在 Raw 中，禁止序列化到 API 响应或日志。
 type Node struct {
-	Index    int             `json:"index"`
-	Protocol string          `json:"protocol"`
-	Name     string          `json:"name,omitempty"`
-	Server   string          `json:"server"`
-	Port     uint16          `json:"port"`
-	Redacted string          `json:"input"`
-	Outbound option.Outbound `json:"-"`
-	Raw      string          `json:"-"`
-	secrets  []string
+	Index     int             `json:"index"`
+	Protocol  string          `json:"protocol"`
+	Transport string          `json:"transport,omitempty"`
+	Security  string          `json:"security,omitempty"`
+	Name      string          `json:"name,omitempty"`
+	Server    string          `json:"server"`
+	Port      uint16          `json:"port"`
+	Redacted  string          `json:"input"`
+	UDPOnly   bool            `json:"udp_only,omitempty"`
+	Outbound  option.Outbound `json:"-"`
+	Raw       string          `json:"-"`
+	secrets   []string
 }
 
 // Parse 解析一条分享链接。index 为原始输入序号（从 1 开始）。
@@ -56,6 +66,20 @@ func Parse(index int, raw string) (*Node, *ParseError) {
 		return parseVMess(index, trimmed)
 	case ProtocolSOCKS5, "socks":
 		return parseSOCKS5(index, trimmed)
+	case ProtocolShadowsocks, "ss":
+		return parseShadowsocks(index, trimmed)
+	case ProtocolHTTP:
+		return parseHTTP(index, trimmed, false)
+	case ProtocolHTTPS:
+		return parseHTTP(index, trimmed, true)
+	case ProtocolTrojan:
+		return parseTrojan(index, trimmed)
+	case ProtocolAnyTLS:
+		return parseAnyTLS(index, trimmed)
+	case ProtocolHysteria2, "hy2":
+		return parseHysteria2(index, trimmed)
+	case ProtocolTUIC:
+		return parseTUIC(index, trimmed)
 	default:
 		e := errUnsupported("暂不支持该协议：%s", scheme)
 		e.Protocol = scheme

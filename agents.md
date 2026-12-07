@@ -2,8 +2,8 @@
 
 > 本文件是后续开发 Agent 的唯一进度入口。开始任何工作前先读本文件，核对仓库实际状态，再接着上次进度做；不要凭记忆假定已完成。
 
-- 最后更新：2026-12-08 05:40 CST
-- 当前阶段：阶段 6（管理员新增→安装→验证→手动启用→首次建单闭环、Linux systemd 发行；GitHub 远端/Release 待确定）
+- 最后更新：2026-12-08 05:58 CST
+- 当前阶段：阶段 7（第三方服务端 v1 API、扩展协议、SSRF 防护；功能分支已验收待提交，合并/发布由用户独立执行）
 - 工作区：`node_check`（首次检查时为空目录，不是 Git 仓库，也没有已有业务系统代码）
 
 ## 一、项目目标
@@ -93,6 +93,12 @@
 | README / 部署与调用说明 | 已实现 | `README.md` |
 | 代码索引（Understand Index） | 已实现 | `CODE_INDEX.md`：架构、数据流、符号位置、API、测试、改动入口 |
 | 代码可视化（Understand Anything） | 已验证 | `.ua/knowledge-graph.json`：288 节点、542 边、7 层、8 步导览；dashboard 已本地加载 |
+| 第三方服务端 v1 API | 已验证 | 每应用 Key、限流、在途、幂等、归属、父/子任务/全局序号、跨 Agent 调度、管理员 Key 入口；capabilities 需 Key；fail closed + 并行子任务；自动化 + 前端构建 |
+| 第三方公网隔离 | 已实现 | `deploy/` nginx 示例只放行三个路由；管理/演示接口走内网/SSH 隧道 |
+| 扩展协议 | 已验证/部分未验证 | SS/HTTP/HTTPS/Trojan/AnyTLS 已受控端到端；Hysteria2/TUIC 仅解析/配置级，能力矩阵标 `unverified` |
+| 拨号安全（SSRF/rebinding） | 已验证 | 私网/回环/链路本地/元数据/保留地址默认拒绝；DNS 解析后二次校验；受控测试显式放开 |
+| 第三方调用文档 | 已实现 | `docs/partner-api.md`；README/CODE_INDEX 同步 |
+| 管理端第三方应用入口 | 已验证 | `web/` 新增「第三方应用」Tab，Key 一次性展示/轮换/撤销/启停；`npm run build` 通过 |
 
 ## 六、工作记录
 
@@ -288,6 +294,51 @@
 - 剩余：确定 GitHub `owner/repo` 与可见性后推送、打 `v0.2.0` tag、验证 Release 真实下载；生产仍需替换 `X-User-Id`、加密存储 Token、接入现有前端/登录权限。
 - 技术决定：新 Agent 验证失败时强制 `enabled=false`，不自动启用；安装命令的 Token 输入使用 `read -s`（优先 `/dev/tty`，无 TTY 回退 stdin），不使用 `curl | bash`；发行脚本注入固定版本，安装脚本同时校验二进制版本和 `/info` 版本；回滚备份放 `/var/backups/nodecheck-agent/<时间戳>`，数据目录不在回滚范围。
 
+### 2026-12-08 阶段 7：第三方服务端 v1 API、扩展协议与安全拨号
+
+- 背景：在 `feature/partner-node-check-api` 分支为第三方服务端构建版本化 API；保留 main `d968059` 的安装/发行能力，不破坏现有 `/api/v1/jobs`。
+- 完成：
+  - 新增第三方 v1：`GET /api/v1/capabilities`（公开能力矩阵）、`POST /api/v1/node-checks`（202 + `check_id`）、`GET /api/v1/node-checks/{id}`（全局原始 index、进度、Agent 地区、脱敏逐条结果、归属校验）。
+  - 每应用独立 Bearer Key：`ncp_<key_id>_<secret>`；数据库只存 SHA-256 哈希与前缀，明文仅在创建/轮换响应出现一次；管理员可新增、轮换（撤销旧 Key）、撤销全部、启停、配置每分钟请求上限/在途上限。
+  - 限流、在途限制、`Idempotency-Key`（同 Key 同请求返回同一 check，不同请求 409）、任务归属（跨应用 404）、二次幂等落库。
+  - 异步持久化父任务（`partner_checks`）、子任务（`partner_children`）、全局序号映射（`partner_items`）；原始节点链接不落库，只在执行期内存保存。
+  - 跨 Agent 调度：默认父任务总节点并发 10，`both` 每节点占一个名额；随机起点轮转选择健康且有能力的 Agent，单 Agent 在途节点上限默认 10；按波次派发，结果按局部 index 映射回全局 index。
+  - Agent 周期 `/info` + `AGENT_ID` + 能力校验；失败自动摘除、巡检恢复自动回池、手动停用优先；无健康 Agent 503；单协议缺能力逐条 `no_capable_agent`。
+  - 子任务建单使用 Agent 可选幂等键；不确定接单复用同一键重试，不向其他 Agent 重复派发；子任务超时/失联有界收尾，标 `agent_unreachable`/`lost`，与节点自身 `tcp_failed`/`proxy_failed` 区分；网关重启把未完成检查标 `interrupted`，不重放凭据。
+  - 扩展链接：Shadowsocks（SIP002/旧式）、HTTP/HTTPS、Trojan、AnyTLS、Hysteria2、TUIC；Hysteria2/TUIC 为 UDP 型，`tcp` 模式返回 `not_applicable`，代理链路标 `unverified`。现有 VLESS（含 Reality）/VMess（新旧）/SOCKS5 保持。
+  - 安全：新增 `internal/netguard`，Agent 在拨号前拒绝私网、回环、链路本地、云元数据、组播、保留/文档地址；DNS 解析后再次校验并直接拨解析出的 IP，防 DNS rebinding；`-allow-private-targets` 仅用于受控测试。代理检测仍无 direct 兜底。
+  - 管理员入口：前端新增「第三方应用」Tab（Ant Design），支持新增、轮换/撤销 Key、启停、限流/在途编辑、创建时一次性复制。
+  - 文档：新增 `docs/partner-api.md`；README/CODE_INDEX 同步第三方 API、协议矩阵、配置、测试和安全约束。
+- 关键文件：`internal/capability/capability.go`、`internal/netguard/netguard.go`、`internal/link/extra.go`、`internal/probe/{probe,proxy,singbox}.go`、`internal/agent/{model,manager,store,server}.go`、`internal/bizdemo/partner_{model,auth,store,engine,server}.go`、`internal/bizdemo/{server,store,client,model}.go`、`internal/testutil/proxy_extra.go`、`internal/bizdemo/partner_test.go`、`web/src/components/PartnerApps.jsx`、`docs/partner-api.md`。
+- 验证：
+  - `go test -tags with_utls ./...` 全通过；`make test`、`make race`（含 `internal/capability`、`internal/netguard`）、`make vet` 通过。
+  - `cd web && npm install && npm run build` 成功。
+  - 新协议本地受控 sing-box 服务端到端：SS、HTTP、HTTPS、Trojan TLS、AnyTLS 代理检测均成功；VLESS/VMess 原有测试继续通过。
+  - 第三方自动化：Key 哈希/轮换/撤销、跨应用 404、限流 429、在途 429、幂等 202/409、混合输入逐条失败、无健康 Agent 503、手动停用优先、巡检摘除/恢复、全局序号 1..N、两个受控 Agent 总并发 10、真实 SOCKS 代理路径、Agent 查询故障标 `agent_unreachable`、重启有界收尾不重派。
+  - SSRF：默认拒绝 `127.0.0.1` 节点，错误含 `blocked_target`；受控测试显式放开后才允许。
+- 实际结果：第三方 v1 功能与自动化验证通过；SS/HTTP/HTTPS/Trojan/AnyTLS 已端到端验证；Hysteria2/TUIC 与 VLESS/VMess gRPC/HTTPUpgrade、VMess Reality 仍为 `unverified`，能力矩阵已如实标注。
+- 剩余：真实 Hysteria2/TUIC/VMess Reality/gRPC 节点抽验；生产替换 `X-User-Id` 演示管理员认证、加密 Agent Token、接入现有前端/登录；GitHub Release 仍未发布。功能分支已提交，合并/发布由用户独立验收。
+
+### 2026-12-08 阶段 7 验收修正：fail closed、capabilities 鉴权、并行子任务、公网隔离
+
+- 背景：验收发现三处需要收紧：1) 无/无效 capabilities 时回退 legacy 会把外部请求派给没有拨号防护的 v0.2.0；2) `/capabilities` 应为应用 Key 鉴权；3) 子任务串行 `waitChild` 会让慢组挡住快组结果。另需明确第三方公网只放行三个路由。
+- 完成：
+  - **fail closed**：删除 `legacyCapabilitySet` 回退。第三方调度池只接受 `enabled=1`、`last_check_ok=1`、能力 JSON 有效且 `dial_guard=true` 的 Agent；无快照/JSON 无效/`dial_guard=false` 一律不进入池。原 `/api/v1/jobs` 完全不受影响。
+  - **dial_guard 反映实际配置**：`probe.Checker.DialGuard()` 返回 `!AllowPrivateTargets`；Agent `/info` 的 `capabilities.dial_guard` 由它写入，不再固定 true。开了 `-allow-private-targets` 的 Agent 会如实报 false，并被生产第三方调度排除。
+  - **受控测试独立路径**：新增仅测试用 `PartnerEngineOptions.AllowUnsafeTestAgents` / `-partner-allow-unsafe-test-agents` / `BIZ_PARTNER_ALLOW_UNSAFE_TEST_AGENTS`（默认 false）。只有本地受控测试显式打开，才允许 `dial_guard=false` 的 Agent 进入第三方池；生产配置保持 false。
+  - **capabilities 鉴权**：`GET /api/v1/capabilities` 改为 `requirePartnerApp`，响应带 `app_id`；无 Key 返回 401。文档/测试同步。
+  - **并行子任务**：`dispatchAndWait` 对同一波次的 `waitChild` 用 goroutine + WaitGroup 并行观察；快组结果先落库，慢组不再阻塞查询。
+  - **公网隔离**：新增 `deploy/nginx-partner-api.conf`、`deploy/nginx-partner-proxy.conf`、`deploy/README.md`；只放行 `GET /api/v1/capabilities`、`POST /api/v1/node-checks`、`GET /api/v1/node-checks/chk_<hex>`，其余 404；bizdemo 只监听 loopback/内网，管理员走 SSH 隧道/VPN。
+- 关键文件：`internal/capability/capability.go`、`internal/agent/{manager,server,probe}.go`、`internal/bizdemo/partner_engine.go`、`internal/bizdemo/partner_server.go`、`cmd/nodecheck-bizdemo/main.go`、`internal/bizdemo/partner_test.go`、`internal/probe/probe_test.go`、`internal/agent/api_test.go`、`deploy/*`、`docs/partner-api.md`、`README.md`、`CODE_INDEX.md`。
+- 验证：
+  - `TestPartnerFailClosedOnMissingOrUnsafeCapabilities`：无 capabilities 和 `dial_guard=false` 两种 Agent 都返回 503 `no_healthy_agent`，且不会收到第三方建单；同一 Agent 仍可通过原 `/api/v1/jobs` 完成业务任务。
+  - `TestInfoDialGuardReflectsRuntimeConfig`、`TestDialGuardReflectsAllowPrivateTargets`：`/info` 与 `Checker.DialGuard()` 正确反映 `-allow-private-targets`。
+  - `TestPartnerFastChildResultsVisibleWhileSlowChildRuns`：快组 20ms、慢组 500ms；慢组仍运行时已能查询到 1 条 completed 结果，最终 2/2。
+  - `TestPartnerCapabilitiesRequiresAppKeyAndListsFormats`：无 Key 401，有 Key 200。
+  - 既有第三方 Key/幂等/限流/并发 10/摘除恢复/真实代理测试继续通过。
+- 实际结果：三项验收点已修正并提交到 `feature/partner-node-check-api`；合并/发布由用户独立验收。
+- 剩余：Hysteria2/TUIC/VMess Reality/gRPC 真实或受控端到端验证；生产替换 `X-User-Id`、加密 Agent Token；网关示例需按实际域名/证书落地。
+
 ## 七、验收场景实际结果
 
 | # | 场景 | 验证方式 | 实际结果 |
@@ -297,6 +348,9 @@
 | 3 | 默认 5 并发、1 串行、增量 | `TestDefaultConcurrencyIsFive`、`TestConcurrencyOneIsSerialInInputOrder`、`TestIncrementalResultsVisibleBeforeCompletion`；手工慢 SOCKS 任务 | 20 节点默认并发实测最大并发 ≤5 且 >1；`concurrency=1` 最大并发 1、完成序 1/2/3；慢节点任务 0.5s 时返回 2 条结果、status=running，最终 3 条；重复查询结果稳定 |
 | 4 | 选香港2、跨用户、管理员筛选 | `TestSelectHongKong2RoutesSubmitAndQueryToHongKong2`、`TestOwnershipAndAdminFilters`；手工 SQLite 核对 | 香港1 建单计数 0、香港2 为 1；查询同样只到香港2；Alice/Bob 互读对方任务均 404；管理员按 user_id、agent_id 及组合筛选结果正确；普通用户列表仅自己任务 |
 | 5 | 运行中停用 | `TestDisableAgentRejectsNewButOldJobCompletes`；手工停用 + 查询 | 停用后新提交 409 `agent_disabled`；停用前已接收任务仍运行至 completed、结果可查；Agent `/health` 仍 200，进程未中断；用户可选 Agent 列表不再包含已停用项 |
+| 6 | 第三方权限/幂等/限流/在途 | `TestPartnerAuthOwnershipAndRevocation`、`TestPartnerIdempotencyKey`、`TestPartnerInFlightAndRateLimits`、`TestPartnerCapabilitiesRequiresAppKeyAndListsFormats` | Key 只存哈希；轮换/撤销 401；跨应用 404；同 Key 同请求同 check、不同请求 409；限流/在途 429；capabilities 无 Key 401 |
+| 7 | 多 Agent 并发 10/顺序/快组增量 | `TestPartnerMultiAgentTotalConcurrencyTenAndOrdering`、`TestPartnerFastChildResultsVisibleWhileSlowChildRuns` | 20 节点全局最大并发 10；全局 index 1..20；快组 20ms 在慢组 500ms 运行时已可见 1 条 completed |
+| 8 | 摘除恢复/失效关闭/SSRF | `TestPartnerHealthMonitorAutoRemoveAndRecover`、`TestPartnerManualDisableRemovalAndRecovery`、`TestPartnerFailClosedOnMissingOrUnsafeCapabilities`、`TestPrivateTargetsBlockedByDefault` | 巡检失败摘除、恢复回池、手动停用优先；无能力快照/`dial_guard=false` 503 且不派单；私网/回环默认拒绝 |
 
 ## 八、已知限制与待联调
 
@@ -307,7 +361,11 @@
 - **架构实测差异**：amd64/arm64 Linux systemd 均已运行时实测首次安装与首单；arm64 还实测了重装、SHA/版本/启动失败回滚；amd64 重装已复测，回滚路径未在 amd64 重复跑。
 - **DNS 缓存**：固定 5 分钟、优先 IPv4、取首个地址，未做 TTL 化和多 A 记录失败切换。
 - **Understand 图谱**：已生成 `.ua/knowledge-graph.json` 并可本地浏览；节点摘要为结构提取 + 归纳，不是逐文件 LLM 审计；dashboard 依赖本机插件构建产物。
-- **未端到端验证的链接写法**：VMess 的 Reality、VLESS/VMess 的 grpc/httpupgrade、VMess 的 TLS 其他传输组合目前仅解析/配置级验证，不应对外宣称已验证。
+- **未端到端验证的链接写法**：VMess 的 Reality、VLESS/VMess 的 grpc/httpupgrade、VMess 的 TLS 其他传输组合、Hysteria2/TUIC 代理链路目前仅解析/配置级验证；`/api/v1/capabilities` 已标 `unverified`，不应对外宣称已验证。
+- **第三方网关的持久化边界**：父任务、子任务、序号映射和脱敏结果持久化；原始节点链接只在内存，网关重启会把未完成检查标 `interrupted`，不重放凭据。若未来需要断点续跑，必须设计加密链接存储与密钥轮换。
+- **第三方 Key 与管理员接口**：应用 Key 只存 SHA-256 哈希；演示管理员仍用 `X-User-Id: admin`，生产必须替换为现有管理员会话。Agent Token 仍按示例明文存储，生产需按现有规范加密。
+- **SSRF 受控开关**：Agent `-allow-private-targets` 会使 `/info` 的 `dial_guard=false`；网关第三方池默认拒绝此类 Agent。`-partner-allow-private-targets` 与 `-partner-allow-unsafe-test-agents` 仅用于本地受控测试，生产必须保持默认 false。
+- **功能分支边界**：本次只提交 `feature/partner-node-check-api`；合并回 main、打 tag、发布 Release 均由用户独立验收。
 - 管理员 Agent 列表为“进入页面时实时探测”，不是后台定时巡检（首版明确不做定时巡检/告警）。
 - 列表页展示的是最近一次同步摘要；详情页轮询才实时向 Agent 查询并更新进度。
 
@@ -322,8 +380,10 @@
    - 复用现有主题、路由、表单/表格封装与构建部署方式；`web/` 仅作为参考实现。
 3. **登录与权限联调**：用现有会话/权限中间件替换示例 `X-User-Id`；保留并复用任务归属校验（非本人且非管理员返回 404）。
 4. **生产 Agent 部署**：为香港/日本/美国每台机器配置独立 `AGENT_ID`、Token、DB 路径和监听地址；置于内网或 TLS 反代之后；按现有规范加密保存业务侧 Token。
-5. **真实节点抽验**：VLESS Reality、VMess（旧 Base64 + 新 URI）已用真实节点验证；如业务还使用 VMess Reality、grpc/httpupgrade，再补端到端验证并更新支持矩阵。
-6. **收尾**：补充任务历史清理/容量策略（如需要），把联调结果按同样格式追加到本文件，并更新“已完成/已验证/待联调”。
+5. **真实节点抽验**：VLESS Reality、VMess（旧 Base64 + 新 URI）已用真实节点验证；Hysteria2/TUIC、VMess Reality、grpc/httpupgrade 需补真实/受控端到端验证并更新能力矩阵。
+6. **第三方生产化**：用现有管理员会话替换 `X-User-Id`，加密 Agent Token，接入现有前端；按调用方规范存放应用 Key；补充任务历史清理/容量/监控。
+7. **收尾**：把联调结果按同样格式追加到本文件，并更新“已完成/已验证/待联调”。
+8. **分支交接**：功能分支提交后停止；由用户独立验收合并、发布与线上部署。
 
 所需仓库：现有业务系统后端仓库（登录、权限、任务归属、Agent 凭据存储）与前端仓库（antd 或 ant-design-vue）。本仓库不再新增业务后台。
 

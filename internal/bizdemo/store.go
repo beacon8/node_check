@@ -88,6 +88,79 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_user ON jobs(user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_jobs_agent ON jobs(agent_row_id, created_at);
+CREATE TABLE IF NOT EXISTS agent_capabilities (
+	agent_id TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE,
+	payload TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS partner_apps (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	description TEXT NOT NULL DEFAULT '',
+	enabled INTEGER NOT NULL DEFAULT 1,
+	rate_limit_per_minute INTEGER NOT NULL DEFAULT 60,
+	max_in_flight INTEGER NOT NULL DEFAULT 3,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS partner_keys (
+	id TEXT PRIMARY KEY,
+	app_id TEXT NOT NULL REFERENCES partner_apps(id) ON DELETE CASCADE,
+	key_hash TEXT NOT NULL,
+	prefix TEXT NOT NULL,
+	created_at TEXT NOT NULL,
+	revoked_at TEXT,
+	last_used_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_partner_keys_app ON partner_keys(app_id, created_at);
+CREATE TABLE IF NOT EXISTS partner_checks (
+	id TEXT PRIMARY KEY,
+	app_id TEXT NOT NULL REFERENCES partner_apps(id) ON DELETE CASCADE,
+	idempotency_key TEXT,
+	request_hash TEXT NOT NULL DEFAULT '',
+	mode TEXT NOT NULL,
+	concurrency INTEGER NOT NULL,
+	total INTEGER NOT NULL,
+	completed INTEGER NOT NULL DEFAULT 0,
+	ok_items INTEGER NOT NULL DEFAULT 0,
+	failed_items INTEGER NOT NULL DEFAULT 0,
+	status TEXT NOT NULL,
+	error TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL,
+	started_at TEXT,
+	finished_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_partner_checks_idem ON partner_checks(app_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_partner_checks_app ON partner_checks(app_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_partner_checks_status ON partner_checks(status);
+CREATE TABLE IF NOT EXISTS partner_children (
+	id TEXT PRIMARY KEY,
+	check_id TEXT NOT NULL REFERENCES partner_checks(id) ON DELETE CASCADE,
+	agent_row_id TEXT NOT NULL,
+	agent_key TEXT NOT NULL,
+	region TEXT NOT NULL,
+	agent_name TEXT NOT NULL DEFAULT '',
+	agent_job_id TEXT NOT NULL DEFAULT '',
+	dispatch_key TEXT NOT NULL,
+	batch_size INTEGER NOT NULL,
+	status TEXT NOT NULL,
+	error TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL,
+	finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_partner_children_check ON partner_children(check_id, created_at);
+CREATE TABLE IF NOT EXISTS partner_items (
+	check_id TEXT NOT NULL REFERENCES partner_checks(id) ON DELETE CASCADE,
+	idx INTEGER NOT NULL,
+	child_id TEXT NOT NULL DEFAULT '',
+	child_index INTEGER NOT NULL DEFAULT 0,
+	status TEXT NOT NULL,
+	result TEXT,
+	updated_at TEXT NOT NULL,
+	PRIMARY KEY (check_id, idx)
+);
+CREATE INDEX IF NOT EXISTS idx_partner_items_child ON partner_items(check_id, child_id);
 `
 	_, err := s.db.Exec(schema)
 	return err

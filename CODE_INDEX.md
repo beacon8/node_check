@@ -9,9 +9,10 @@
 浏览器
   │  React 18 + Ant Design 5（web/，演示身份 X-User-Id）
   ▼
-业务对接示例 bizdemo :8790 ── SQLite: data/biz.db
+业务对接示例 / 第三方网关 bizdemo :8790 ── SQLite: data/biz.db
   │  Bearer Token（只存在业务后端）
   │  POST /api/v1/jobs、GET /api/v1/jobs/{id}、Agent 管理
+  │  POST /api/v1/node-checks、GET /api/v1/node-checks/{id}（第三方应用 Key）
   ▼
 Agent（每台服务器一个）:8787 / :8788 ── SQLite: data/agent-*.db
   │  进程内嵌 sing-box v1.14.4（不走外部 sing-box 进程）
@@ -24,6 +25,7 @@ VLESS / VMess / SOCKS5 节点
 
 - 一个节点检测 = `link.Parse` → `probe.TCP` +/或 `probe.Proxy` → 结果落 SQLite。
 - 每台 Agent 独立，业务后端保存“任务 → 用户 → Agent”映射；查询始终回到创建任务的 Agent。
+- 第三方网关按父任务/子任务/全局序号落库，跨 Agent 调度；原始节点链接只在内存，不落库。
 - DNS 默认 `223.5.5.5`，进程内缓存 5 分钟；入口解析为 IP 后仍保留原域名的 TLS/Reality SNI。
 - 延迟口径：TCP 多次握手取最低；代理预热后同连接多次采样取最低热延迟，冷启动单独返回。
 
@@ -34,23 +36,31 @@ VLESS / VMess / SOCKS5 节点
 | `cmd/nodecheck-agent/main.go` | Agent 启动、flag/env、日志、信号处理 | `run`, `envOr`, `envInt` |
 | `cmd/nodecheck-bizdemo/main.go` | 示例业务后端启动、种子用户、静态页托管 | `run` |
 | `internal/link/link.go` | 协议识别、公共校验、脱敏入口 | `Parse`, `parseServerPort`, `buildRedacted`, `Node` |
+| `internal/link/extra.go` | Shadowsocks/HTTP(S)/Trojan/AnyTLS/Hysteria2/TUIC 解析 | `parseShadowsocks`, `parseHTTP`, `parseTrojan`, `parseAnyTLS`, `parseHysteria2`, `parseTUIC` |
+| `internal/capability/capability.go` | 协议能力矩阵、格式清单、`Supports` | `Snapshot`, `Formats`, `Supports`, `SingBoxVersion` |
+| `internal/netguard/netguard.go` | SSRF 目标拒绝 | `CheckHost`, `CheckIPString`, `IsDisallowed` |
 | `internal/link/vless.go` | VLESS 解析 | `parseVLESS` |
 | `internal/link/vmess.go` | VMess 旧 Base64 JSON + 新 URI 解析 | `parseVMess`, `parseVMessURI`, `buildVMessNode` |
 | `internal/link/socks.go` | SOCKS5 解析 | `parseSOCKS5` |
 | `internal/link/outbound.go` | sing-box TLS / WS / gRPC / HTTPUpgrade 配置 | `buildTLS`, `buildWebsocket`, `normalizeTransportType` |
 | `internal/link/sanitize.go` | 错误信息脱敏 | `Sanitize`, `SanitizeText` |
 | `internal/probe/dns.go` | 自定义 DNS 解析与缓存 | `entryResolver`, `newEntryResolver`, `resolve` |
-| `internal/probe/probe.go` | 检测结果模型、Checker 配置、TCP 检测 | `CheckResult`, `Checker`, `NewWithOptions`, `TCP` |
+| `internal/probe/probe.go` | 检测结果模型、Checker 配置、TCP 检测、目标校验 | `CheckResult`, `Checker`, `NewWithOptions`, `TCP`, `resolveEntry` |
 | `internal/probe/proxy.go` | sing-box 代理真连接、预热/采样/冷启动、outbound IP 改写 | `Proxy`, `rewriteOutboundServer` |
 | `internal/probe/singbox.go` | 最小 sing-box registry 与按节点创建 box | `singboxBaseContext`, `newProxyBox` |
 | `internal/agent/model.go` | Agent 任务/结果 JSON 模型 | `Job`, `Result`, `CheckDetail` |
 | `internal/agent/manager.go` | 建单、任务队列、节点并发、结果收集 | `Manager`, `Submit`, `run`, `checkOne` |
 | `internal/agent/store.go` | Agent SQLite 持久化/中断恢复 | `OpenStore`, `AppendResult`, `MarkInterrupted`, `ReconcileInterrupted` |
-| `internal/agent/server.go` | Agent HTTP API、Bearer 鉴权、`/info` | `Handler`, `handleCreateJob`, `handleGetJob`, `Serve` |
+| `internal/agent/server.go` | Agent HTTP API、Bearer 鉴权、`/info` 能力、可选幂等键 | `Handler`, `handleCreateJob`, `handleGetJob`, `Serve` |
 | `internal/bizdemo/model.go` | 业务/远端 DTO | `JobView`, `AgentView`, `RemoteJob` |
 | `internal/bizdemo/store.go` | 业务 SQLite：用户、Agent、任务筛选 | `OpenStore`, `CreateJob`, `ListJobs`, `JobView` |
 | `internal/bizdemo/client.go` | 调用 Agent API、/info+AGENT_ID 校验、失败分类 | `CreateJob`, `GetJob`, `Info`, `do`, `transportError`, `verifyHint` |
-| `internal/bizdemo/server.go` | 业务 API、归属校验、管理员探测、安装命令、发行文件托管 | `handleCreateJob`, `handleGetJob`, `probeAgent`, `verifyAgent`, `handleAdminInstallAgent`, `handleDownloads`, `handleSPA` |
+| `internal/bizdemo/partner_model.go` | 第三方应用/Key/父任务/子任务/结果模型 | `PartnerApp`, `PartnerCheckView`, `PartnerResult` |
+| `internal/bizdemo/partner_auth.go` | 应用 Key 生成/校验、限流中间件 | `requirePartnerApp`, `generatePartnerToken`, `partnerRateLimiter` |
+| `internal/bizdemo/partner_store.go` | 第三方表、健康 Agent 查询、启动收尾 | `CreatePartnerCheck`, `ListHealthyPartnerAgents`, `ReconcilePartnerChecks` |
+| `internal/bizdemo/partner_engine.go` | 父/子任务调度、幂等派发、有界失联收尾 | `PartnerEngine`, `Submit`, `runCheck`, `assign`, `waitChild` |
+| `internal/bizdemo/partner_server.go` | 第三方 v1 API、管理员 Key 接口、健康巡检 | `handlePartnerCreateCheck`, `handleAdminCreatePartnerApp`, `StartHealthMonitor` |
+| `internal/bizdemo/server.go` | 业务 API、归属校验、管理员探测、安装命令、发行文件托管、路由挂载 | `handleCreateJob`, `handleGetJob`, `probeAgent`, `verifyAgent`, `handleAdminInstallAgent`, `handleDownloads`, `handleSPA` |
 | `internal/testutil/socks.go` | 测试用 SOCKS5/黑洞/静默服务 | `StartSocks5`, `StartBlackhole`, `StartSilent` |
 | `internal/testutil/singbox_proxy.go` | 测试用本地 sing-box VLESS/VMess 服务 | `StartLocalVLESS`, `StartLocalVMess` |
 | `web/src/App.jsx` | 布局、演示身份、Tab、任务详情入口 | `AppContent`, `tabItems` |
@@ -58,11 +68,15 @@ VLESS / VMess / SOCKS5 节点
 | `web/src/components/JobTable.jsx` | 用户/管理员任务列表、筛选、分页、轮询 | `JobTable` |
 | `web/src/components/JobDetail.jsx` | 进度与逐条结果抽屉 | `JobDetail`, `CheckCell` |
 | `web/src/components/AgentManagement.jsx` | Agent 管理、安装命令弹窗、测试连接、启停、编辑 | `AgentManagement`, `VerificationAlert`, `copyText` |
+| `web/src/components/PartnerApps.jsx` | 第三方应用、Key 签发/轮换/撤销、限流配置 | `PartnerApps`, `ActiveKeyCell`, `copyText` |
 | `web/src/api.js` | 同源 API 封装、`X-User-Id` 演示头 | `apiRequest`, `fetchHealth` |
 | `web/src/constants.js` | 状态/错误码/模式/时间格式/Agent 校验失败文案 | `JOB_STATUS`, `ERROR_LABELS`, `VERIFY_FAILURES`, `verifyFailureMeta`, `formatTime` |
 | `install.sh` | Linux systemd 安装/升级、校验、回滚 | `read_secret`, `validate_candidate`, `rollback` |
 | `scripts/build-release.sh` | 固定版本双架构构建、SHA256SUMS | `sha256_of` |
 | `.github/workflows/release.yml` | tag 触发测试/构建/发布 | `linux-agent` |
+| `deploy/nginx-partner-api.conf` | 公网只放行三个第三方路由的 nginx 示例 | `location = /api/v1/capabilities` 等 |
+| `deploy/nginx-partner-proxy.conf` | 第三方路由 proxy 头示例 | `Authorization` 转发 |
+| `deploy/README.md` | 公网隔离、管理接口内网访问、验证命令 | — |
 
 ## 3. 端到端数据流
 
@@ -114,6 +128,33 @@ GET /api/v1/admin/agents/{id}/install
   → 管理员手动 POST /enabled {enabled:true}
   → 普通用户 GET /agents 才可选，POST /jobs 首次建单
 ```
+
+### 3.5 第三方应用检查
+
+```text
+POST /api/v1/node-checks（Bearer ncp_...）
+  ├─ requirePartnerApp：Key ID 查表 → SHA-256 常量时间比较 → 应用启用 → 每分钟限流
+  ├─ PartnerEngine.Submit
+  │    ├─ Idempotency-Key + request_hash：命中返回同一 check，冲突 409
+  │    ├─ 在途父任务计数 ≤ app.max_in_flight，否则 429
+  │    ├─ 健康 Agent 池为空 → 503 no_healthy_agent
+  │    ├─ link.Parse 逐条：格式/协议/UDP-TCP/能力缺失 → 直接 completed 结果
+  │    └─ 写 partner_checks + partner_items（pending），202 check_id
+  └─ 后台 runCheck
+       ├─ 波次内最多 concurrency（默认 10）个节点
+       ├─ 打乱健康 Agent 顺序，按协议能力 + 单机在途上限轮转分配
+       ├─ 每个 Agent 生成 partner_children + dispatch_key
+       ├─ POST Agent /api/v1/jobs（Idempotency-Key=dispatch_key）
+       └─ 并行轮询同一波次子任务 → 按局部 index 映射回全局 index → partner_items
+
+GET /api/v1/node-checks/{id}
+  ├─ 校验 check.app_id == 当前应用，否则 404
+  └─ 读父任务 + 子任务 Agent/地区 + 全部序号结果
+```
+
+健康巡检：`StartHealthMonitor` 周期调用每个 Agent `/info`，核对 `AGENT_ID`，成功后写 `agent_capabilities`；失败 `MarkAgentContact(false)` 摘除。选择池只包含 `enabled=1 AND last_check_ok=1`，且能力快照有效、`dial_guard=true` 的 Agent；无快照/JSON 无效/`dial_guard=false`（旧 v0.2.0 或开了 `-allow-private-targets`）一律 fail closed。`dial_guard` 在 Agent `/info` 中由 `Checker.DialGuard()` 反映实际运行配置。
+
+启动收尾：`ReconcilePartnerChecks` 把 queued/running 父任务标记 `interrupted`，未完成条目补 `partner_interrupted`，在途子任务标 `lost`；不重放原始链接，避免重复派发。
 
 ## 4. Agent 内部
 
@@ -197,7 +238,7 @@ results(
 | --- | --- | --- | --- |
 | GET | `/api/v1/health` | `handleHealth` | 无鉴权存活检查 |
 | GET | `/api/v1/info` | `handleInfo` | 版本、运行/排队、DNS、采样、限制 |
-| POST | `/api/v1/jobs` | `handleCreateJob` | 202 + job_id，后台执行 |
+| POST | `/api/v1/jobs` | `handleCreateJob` | 202 + job_id，后台执行；可选 `Idempotency-Key` |
 | GET | `/api/v1/jobs/{jobID}` | `handleGetJob` | 状态/进度/已完成结果 |
 
 ### 业务示例（`X-User-Id` 演示身份）
@@ -216,6 +257,15 @@ results(
 | POST | `/api/v1/admin/agents/{id}/enabled` | 启用/停用 |
 | GET | `/downloads/v<version>/*` | 公开只读发行文件；无目录列表/路径穿越 |
 | GET | `/api/v1/admin/users` | 筛选用户选项 |
+| GET | `/api/v1/capabilities` | 第三方能力矩阵（应用 Bearer Key） |
+| POST | `/api/v1/node-checks` | 第三方创建检查（应用 Bearer Key） |
+| GET | `/api/v1/node-checks/{checkID}` | 第三方查询详情（归属校验） |
+| GET/POST | `/api/v1/admin/partner-apps` | 管理员列表/新增应用 + 一次性 Key |
+| PATCH | `/api/v1/admin/partner-apps/{id}` | 管理员改应用/限流/在途/启用 |
+| POST | `/api/v1/admin/partner-apps/{id}/keys` | 管理员轮换 Key |
+| POST | `/api/v1/admin/partner-apps/{id}/revoke` | 管理员撤销全部 Key |
+| GET | `/api/v1/admin/partner-checks` | 管理员查看全部第三方检查 |
+| GET | `/api/v1/admin/partner-checks/{id}` | 管理员查看任意详情 |
 | GET | `/` | React 构建产物 + SPA fallback |
 
 ## 7. 配置
@@ -237,8 +287,9 @@ Agent：
 | `-max-concurrency` | `AGENT_MAX_CONCURRENCY` | `64` | 并发上限 |
 | `-max-active-jobs` | `AGENT_MAX_ACTIVE_JOBS` | `4` | 同时执行任务数 |
 | `-max-nodes` | `AGENT_MAX_NODES` | `500` | 单任务节点上限 |
+| `-allow-private-targets` | `AGENT_ALLOW_PRIVATE_TARGETS` | `false` | 仅受控测试允许私网/回环目标 |
 
-Bizdemo：`-listen`/`BIZ_LISTEN`（默认 8790）、`-db`/`BIZ_DB`、`-web`/`BIZ_WEB`（默认 `web/dist`）、`-release-dir`/`BIZ_RELEASE_DIR`（默认 `dist/release`）、`-install-base-url`/`BIZ_INSTALL_BASE_URL`（空则用本机 `/downloads/v<version>`）、`-install-listen`/`BIZ_INSTALL_LISTEN`（默认 `127.0.0.1:8787`）。
+Bizdemo：`-listen`/`BIZ_LISTEN`（默认 8790）、`-db`/`BIZ_DB`、`-web`/`BIZ_WEB`（默认 `web/dist`）、`-release-dir`/`BIZ_RELEASE_DIR`（默认 `dist/release`）、`-install-base-url`/`BIZ_INSTALL_BASE_URL`（空则用本机 `/downloads/v<version>`）、`-install-listen`/`BIZ_INSTALL_LISTEN`（默认 `127.0.0.1:8787`）；第三方：`-partner-default-concurrency`（10）、`-partner-max-concurrency`（64）、`-partner-max-nodes`（500）、`-partner-per-agent-nodes`（10）、`-partner-health-interval`（30s）、`-partner-poll-interval`（500ms）、`-partner-child-timeout`（10m）、`-partner-allow-private-targets`（false，仅测试）、`-partner-allow-unsafe-test-agents`（false，仅测试）。
 
 构建：`make build` 默认带 `-tags with_utls`（Reality 必需）；前端 `make build-web`；发行 `make release VERSION=0.2.0`，校验 `make release-verify VERSION=0.2.0`。
 
@@ -251,7 +302,8 @@ App (ConfigProvider + AntApp)
     ├─ Tabs
     │   ├─ tasks：CreateJobForm + JobTable
     │   ├─ admin-jobs：JobTable(isAdmin)
-    │   └─ admin-agents：AgentManagement
+    │   ├─ admin-agents：AgentManagement
+    │   └─ admin-partner：PartnerApps（第三方应用/Key）
     └─ JobDetail Drawer（open/jobId/user）
 ```
 
@@ -267,6 +319,8 @@ App (ConfigProvider + AntApp)
 - 任务：`queued` → `running` → `completed`，异常收尾 `interrupted`。
 - Agent 结果顶层：`invalid_link`、`unsupported_protocol`、`tcp_failed`、`proxy_failed`、`timeout`、`interrupted`、`internal_error`。
 - 业务错误：`agent_disabled`(409)、`agent_unreachable`(502)、`job_not_found`(404)、`unauthorized`(401)、`forbidden`(403)。
+- 第三方：`rate_limited`(429)、`too_many_in_flight`(429)、`idempotency_conflict`(409)、`no_healthy_agent`(503)、`check_not_found`(404)、`app_disabled`(403)。
+- 第三方逐条：`no_capable_agent`、`agent_unavailable`、`agent_unreachable`、`dispatch_uncertain`、`partner_interrupted`、`not_applicable`、`blocked_target`。
 
 ## 10. 测试索引
 
@@ -279,6 +333,9 @@ App (ConfigProvider + AntApp)
 | `internal/agent/manager_test.go` | 并发 5、串行、增量、both 单名额、队列 |
 | `internal/agent/api_test.go` | 鉴权、建单、校验、脱敏、重启恢复 |
 | `internal/bizdemo/integration_test.go` | 选香港2、跨用户、筛选、停用、未知 vs 零 |
+| `internal/bizdemo/partner_test.go` | Key 哈希/轮换/撤销、归属、限流/在途、幂等、混合逐条、并发10、摘除恢复、真实代理、失联收尾 |
+| `internal/capability/capability_test.go` | 能力矩阵与格式清单 |
+| `internal/netguard/netguard_test.go` | 私网/回环/元数据/保留地址拒绝 |
 | `internal/bizdemo/install_test.go` | /info+AGENT_ID 失败分类、验证失败停用→手动启用→首单、安装命令不含 Token、下载/路径穿越 |
 | `internal/bizdemo/static_test.go` | 前端静态托管/SPA fallback/鉴权、发行文件托管 |
 
@@ -303,6 +360,13 @@ App (ConfigProvider + AntApp)
 7. Agent 不可达时任务数必须是 `null + jobs_known=false`，不能当 0。
 8. Agent Token 只由业务后端持有；前端只能看到业务 API。
 9. Demo 的 `X-User-Id` 不是生产认证，迁入现有系统时必须替换。
+10. 第三方 Key 只存 SHA-256 哈希；明文只在创建/轮换响应出现一次。
+11. 第三方原始节点链接不入库；只保存脱敏结果和全局序号映射。
+12. 健康池 = `enabled=1 AND last_check_ok=1`；手动停用优先，故障自动摘除，巡检恢复回池。
+13. 子任务失败不向其他 Agent 重复派发；不确定接单复用同一幂等键，超时有界收尾。
+14. 只调度 `dial_guard=true` 的 Agent；无能力快照或 JSON 无效也 fail closed。`dial_guard` 反映 `-allow-private-targets` 的实际运行配置。
+15. 同一波次并行观察子任务，快组结果不被慢组阻塞。
+16. 公网只暴露三个第三方路由；管理员/演示接口不经过公网反代。
 
 ## 13. 错误提示与 Understand 图谱
 

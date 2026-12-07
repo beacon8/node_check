@@ -74,7 +74,10 @@ func startAgent(t *testing.T, key, testURL string) *agentFixture {
 	if err != nil {
 		t.Fatalf("open agent store: %v", err)
 	}
-	checker, err := probe.New(testURL, 2*time.Second, 1500*time.Millisecond)
+	checker, err := probe.NewWithOptions(probe.Options{
+		TestURL: testURL, TCPTimeout: 2 * time.Second, ProxyTimeout: 1500 * time.Millisecond,
+		AllowPrivateTargets: true,
+	})
 	if err != nil {
 		t.Fatalf("new checker: %v", err)
 	}
@@ -132,6 +135,13 @@ func setup(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatalf("new biz server: %v", err)
 	}
+	engine := bizdemo.NewPartnerEngine(bizStore, bizdemo.NewAgentClient(), discardLogger, bizdemo.PartnerEngineOptions{
+		AllowPrivateTargets:   true,
+		AllowUnsafeTestAgents: true,
+		PollInterval:          20 * time.Millisecond,
+	})
+	bizServer.SetPartnerEngine(engine)
+	t.Cleanup(engine.Close)
 	bizHTTP := httptest.NewServer(bizServer.Handler())
 	t.Cleanup(bizHTTP.Close)
 

@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gofrs/uuid/v5"
@@ -34,6 +35,11 @@ type Server struct {
 	installListen  string
 	releaseDir     string
 	releaseVersion string
+
+	partnerLimiter *partnerRateLimiter
+	partnerMu      sync.Mutex
+	partnerEngine  *PartnerEngine
+	healthRunning  atomic.Bool
 }
 
 func NewServer(store *Store, client *AgentClient, version string, logger *slog.Logger) (*Server, error) {
@@ -49,6 +55,7 @@ func NewServer(store *Store, client *AgentClient, version string, logger *slog.L
 	return &Server{
 		store: store, client: client, version: version, logger: logger,
 		installListen: "127.0.0.1:8787", releaseVersion: version,
+		partnerLimiter: newPartnerRateLimiter(),
 	}, nil
 }
 
@@ -82,12 +89,22 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/admin/agents/{agentID}/install", s.adminOnly(s.handleAdminInstallAgent))
 	api.HandleFunc("GET /api/v1/admin/jobs", s.adminOnly(s.handleAdminListJobs))
 	api.HandleFunc("GET /api/v1/admin/users", s.adminOnly(s.handleAdminListUsers))
+	api.HandleFunc("GET /api/v1/admin/partner-apps", s.adminOnly(s.handleAdminListPartnerApps))
+	api.HandleFunc("POST /api/v1/admin/partner-apps", s.adminOnly(s.handleAdminCreatePartnerApp))
+	api.HandleFunc("PATCH /api/v1/admin/partner-apps/{appID}", s.adminOnly(s.handleAdminUpdatePartnerApp))
+	api.HandleFunc("POST /api/v1/admin/partner-apps/{appID}/keys", s.adminOnly(s.handleAdminIssuePartnerKey))
+	api.HandleFunc("POST /api/v1/admin/partner-apps/{appID}/revoke", s.adminOnly(s.handleAdminRevokePartnerKeys))
+	api.HandleFunc("GET /api/v1/admin/partner-checks", s.adminOnly(s.handleAdminListPartnerChecks))
+	api.HandleFunc("GET /api/v1/admin/partner-checks/{checkID}", s.adminOnly(s.handleAdminGetPartnerCheck))
 
 	root := http.NewServeMux()
 	root.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "version": s.version, "time": time.Now().UTC()})
 	})
 	root.HandleFunc("/downloads/", s.handleDownloads)
+	root.HandleFunc("GET /api/v1/capabilities", s.requirePartnerApp(s.handlePartnerCapabilities))
+	root.HandleFunc("POST /api/v1/node-checks", s.requirePartnerApp(s.handlePartnerCreateCheck))
+	root.HandleFunc("GET /api/v1/node-checks/{checkID}", s.requirePartnerApp(s.handlePartnerGetCheck))
 	root.Handle("/api/v1/", s.requireUser(api))
 	root.HandleFunc("/", s.handleSPA)
 	return s.logRequests(root)
@@ -493,6 +510,11 @@ func (s *Server) verifyAgent(agent *Agent, timeout time.Duration) (*Verification
 	verification.RunningJobs = info.Jobs.Running
 	verification.QueuedJobs = info.Jobs.Queued
 	_ = s.store.MarkAgentContact(agent.ID, true, "", now)
+	if info.Capabilities != nil {
+		if payload, marshalErr := json.Marshal(info.Capabilities); marshalErr == nil {
+			_ = s.store.SetAgentCapabilities(agent.ID, string(payload), now)
+		}
+	}
 	return verification, info
 }
 

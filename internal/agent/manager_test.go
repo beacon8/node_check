@@ -24,6 +24,7 @@ type fakeChecker struct {
 func (f *fakeChecker) CheckURL() string   { return "http://test.local/generate_204" }
 func (f *fakeChecker) DNSAddress() string { return "223.5.5.5" }
 func (f *fakeChecker) SampleCount() int   { return 3 }
+func (f *fakeChecker) DialGuard() bool    { return true }
 
 func (f *fakeChecker) TCP(ctx context.Context, node *link.Node) probe.CheckResult {
 	return f.run(ctx, "tcp", node)
@@ -212,7 +213,7 @@ func TestMixedInvalidAndValidNodes(t *testing.T) {
 		Nodes: []string{
 			"socks5://127.0.0.1:1080#ok1",
 			"1.2.3.4:443",
-			"http://example.com",
+			"foo://example.com:443",
 			"socks5://127.0.0.1:1081#ok2",
 		},
 		Mode: "tcp",

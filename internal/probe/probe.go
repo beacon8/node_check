@@ -10,14 +10,16 @@ import (
 	"time"
 
 	"nodecheck/internal/link"
+	"nodecheck/internal/netguard"
 )
 
 // 分层错误码，业务前端据此区分失败原因。
 const (
-	CodeOK          = ""
-	CodeTCPFailed   = "tcp_failed"
-	CodeProxyFailed = "proxy_failed"
-	CodeTimeout     = "timeout"
+	CodeOK            = ""
+	CodeTCPFailed     = "tcp_failed"
+	CodeProxyFailed   = "proxy_failed"
+	CodeTimeout       = "timeout"
+	CodeBlockedTarget = "blocked_target"
 )
 
 // 延迟采样：每个节点做多次，取最低值，降低首次 DNS、线路抖动的干扰。
@@ -34,11 +36,12 @@ type CheckResult struct {
 }
 
 type Options struct {
-	TestURL      string
-	TCPTimeout   time.Duration
-	ProxyTimeout time.Duration
-	DNSServer    string
-	Samples      int
+	TestURL             string
+	TCPTimeout          time.Duration
+	ProxyTimeout        time.Duration
+	DNSServer           string
+	Samples             int
+	AllowPrivateTargets bool
 }
 
 // Checker 的计时口径：
@@ -48,11 +51,12 @@ type Options struct {
 //
 // 代理成功条件：预热请求和至少一次计时请求都收到 HTTP 200-399。
 type Checker struct {
-	TestURL      string
-	TCPTimeout   time.Duration
-	ProxyTimeout time.Duration
-	DNSServer    string
-	Samples      int
+	TestURL             string
+	TCPTimeout          time.Duration
+	ProxyTimeout        time.Duration
+	DNSServer           string
+	Samples             int
+	AllowPrivateTargets bool
 
 	resolver *entryResolver
 }
@@ -92,18 +96,20 @@ func NewWithOptions(options Options) (*Checker, error) {
 		return nil, err
 	}
 	return &Checker{
-		TestURL:      options.TestURL,
-		TCPTimeout:   options.TCPTimeout,
-		ProxyTimeout: options.ProxyTimeout,
-		DNSServer:    options.DNSServer,
-		Samples:      options.Samples,
-		resolver:     resolver,
+		TestURL:             options.TestURL,
+		TCPTimeout:          options.TCPTimeout,
+		ProxyTimeout:        options.ProxyTimeout,
+		DNSServer:           options.DNSServer,
+		Samples:             options.Samples,
+		AllowPrivateTargets: options.AllowPrivateTargets,
+		resolver:            resolver,
 	}, nil
 }
 
 func (c *Checker) CheckURL() string   { return c.TestURL }
 func (c *Checker) DNSAddress() string { return c.DNSServer }
 func (c *Checker) SampleCount() int   { return c.Samples }
+func (c *Checker) DialGuard() bool    { return !c.AllowPrivateTargets }
 
 func validateTestURL(raw string) error {
 	parsed, err := url.Parse(raw)
@@ -139,11 +145,27 @@ func isTimeout(err error) bool {
 
 // entryAddress 通过配置的 DNS 解析入口域名并缓存，返回可直接拨号的 IP:port。
 func (c *Checker) entryAddress(ctx context.Context, node *link.Node) (string, error) {
+	ip, err := c.resolveEntry(ctx, node)
+	if err != nil {
+		return "", err
+	}
+	return net.JoinHostPort(ip, strconv.Itoa(int(node.Port))), nil
+}
+
+// resolveEntry 先校验字面量地址，再解析域名并校验解析结果。
+// 解析后直接使用该 IP 拨号，因此 DNS 在解析后被改写也无法触发 rebinding。
+func (c *Checker) resolveEntry(ctx context.Context, node *link.Node) (string, error) {
+	if err := netguard.CheckHost(node.Server, c.AllowPrivateTargets); err != nil {
+		return "", err
+	}
 	ip, err := c.resolver.resolve(ctx, node.Server)
 	if err != nil {
 		return "", fmt.Errorf("解析入口域名失败: %w", err)
 	}
-	return net.JoinHostPort(ip, strconv.Itoa(int(node.Port))), nil
+	if err = netguard.CheckIPString(ip, c.AllowPrivateTargets); err != nil {
+		return "", err
+	}
+	return ip, nil
 }
 
 // TCP 从本 Agent 向节点入口发起多次 TCP 连接，返回最低握手耗时。
@@ -161,6 +183,8 @@ func (c *Checker) TCP(ctx context.Context, node *link.Node) CheckResult {
 		code := CodeTCPFailed
 		if isTimeout(err) || dialCtx.Err() == context.DeadlineExceeded {
 			code = CodeTimeout
+		} else if errors.Is(err, netguard.ErrBlockedTarget) {
+			code = CodeBlockedTarget
 		}
 		return failedResult(startedAt, code, err, node)
 	}
