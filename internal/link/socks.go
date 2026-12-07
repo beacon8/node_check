@@ -42,12 +42,14 @@ func parseSOCKS5(index int, raw string) (*Node, *ParseError) {
 		Password: password,
 	}
 	return &Node{
-		Index:    index,
-		Protocol: ProtocolSOCKS5,
-		Name:     name,
-		Server:   host,
-		Port:     port,
-		Redacted: buildRedacted(ProtocolSOCKS5, host, port, hasCredential),
+		Index:     index,
+		Protocol:  ProtocolSOCKS5,
+		Transport: "tcp",
+		Security:  "none",
+		Name:      name,
+		Server:    host,
+		Port:      port,
+		Redacted:  buildRedacted(ProtocolSOCKS5, host, port, hasCredential),
 		Outbound: option.Outbound{
 			Type:    "socks",
 			Tag:     "proxy",

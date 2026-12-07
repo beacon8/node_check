@@ -19,7 +19,7 @@ test:
 	go test -tags "$(GO_TAGS)" ./...
 
 race:
-	go test -tags "$(GO_TAGS)" -race ./internal/agent/ ./internal/bizdemo/ ./internal/probe/ ./internal/link/
+	go test -tags "$(GO_TAGS)" -race ./internal/agent/ ./internal/bizdemo/ ./internal/probe/ ./internal/link/ ./internal/capability/ ./internal/netguard/
 
 vet:
 	go vet -tags "$(GO_TAGS)" ./...

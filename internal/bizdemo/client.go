@@ -85,6 +85,12 @@ func NewAgentClient() *AgentClient {
 }
 
 func (c *AgentClient) CreateJob(ctx context.Context, agent *Agent, nodes []string, mode string, concurrency *int) (*RemoteJob, error) {
+	return c.CreateJobWithKey(ctx, agent, nodes, mode, concurrency, "")
+}
+
+// CreateJobWithKey 对 Agent 建单，并带上可选幂等键。
+// 网关在“请求已发出但响应丢失”的场景复用同一个键重试，避免重复检测。
+func (c *AgentClient) CreateJobWithKey(ctx context.Context, agent *Agent, nodes []string, mode string, concurrency *int, idempotencyKey string) (*RemoteJob, error) {
 	body := map[string]any{"nodes": nodes}
 	if mode != "" {
 		body["mode"] = mode
@@ -93,7 +99,9 @@ func (c *AgentClient) CreateJob(ctx context.Context, agent *Agent, nodes []strin
 		body["concurrency"] = *concurrency
 	}
 	var job RemoteJob
-	if err := c.do(ctx, agent, http.MethodPost, "/api/v1/jobs", body, &job); err != nil {
+	if err := c.doWithHeaders(ctx, agent, http.MethodPost, "/api/v1/jobs", body, &job, map[string]string{
+		"Idempotency-Key": idempotencyKey,
+	}); err != nil {
 		return nil, err
 	}
 	if job.JobID == "" {
@@ -133,6 +141,10 @@ func (c *AgentClient) Info(ctx context.Context, agent *Agent) (*RemoteInfo, erro
 }
 
 func (c *AgentClient) do(ctx context.Context, agent *Agent, method, path string, requestBody any, responseBody any) error {
+	return c.doWithHeaders(ctx, agent, method, path, requestBody, responseBody, nil)
+}
+
+func (c *AgentClient) doWithHeaders(ctx context.Context, agent *Agent, method, path string, requestBody any, responseBody any, headers map[string]string) error {
 	var reader io.Reader
 	if requestBody != nil {
 		encoded, err := json.Marshal(requestBody)
@@ -148,6 +160,11 @@ func (c *AgentClient) do(ctx context.Context, agent *Agent, method, path string,
 	}
 	request.Header.Set("Accept", "application/json")
 	request.Header.Set("Authorization", "Bearer "+agent.Token)
+	for key, value := range headers {
+		if strings.TrimSpace(value) != "" {
+			request.Header.Set(key, value)
+		}
+	}
 	if requestBody != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}

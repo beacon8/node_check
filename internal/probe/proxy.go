@@ -2,6 +2,7 @@ package probe
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -13,6 +14,7 @@ import (
 	M "github.com/sagernet/sing/common/metadata"
 
 	"nodecheck/internal/link"
+	"nodecheck/internal/netguard"
 )
 
 const (
@@ -29,13 +31,15 @@ func (c *Checker) Proxy(ctx context.Context, node *link.Node) CheckResult {
 	ctx, cancel := context.WithTimeout(ctx, c.ProxyTimeout)
 	defer cancel()
 
-	entryIP, resolveErr := c.resolver.resolve(ctx, node.Server)
+	entryIP, resolveErr := c.resolveEntry(ctx, node)
 	if resolveErr != nil {
 		code := CodeProxyFailed
 		if isTimeout(resolveErr) || ctx.Err() == context.DeadlineExceeded {
 			code = CodeTimeout
+		} else if errors.Is(resolveErr, netguard.ErrBlockedTarget) {
+			code = CodeBlockedTarget
 		}
-		return failedResult(startedAt, code, fmt.Errorf("解析入口域名失败: %w", resolveErr), node)
+		return failedResult(startedAt, code, resolveErr, node)
 	}
 	outbound := rewriteOutboundServer(node.Outbound, entryIP, node.Server)
 	boxInstance, err := newProxyBox(outbound)
@@ -217,6 +221,35 @@ func rewriteOutboundServer(outbound option.Outbound, ip, originalHost string) op
 	case *option.SOCKSOutboundOptions:
 		clone := *opts
 		clone.Server = ip
+		outbound.Options = &clone
+	case *option.ShadowsocksOutboundOptions:
+		clone := *opts
+		clone.Server = ip
+		outbound.Options = &clone
+	case *option.HTTPOutboundOptions:
+		clone := *opts
+		clone.Server = ip
+		clone.TLS = ensureTLSServerName(clone.TLS, originalHost)
+		outbound.Options = &clone
+	case *option.TrojanOutboundOptions:
+		clone := *opts
+		clone.Server = ip
+		clone.TLS = ensureTLSServerName(clone.TLS, originalHost)
+		outbound.Options = &clone
+	case *option.AnyTLSOutboundOptions:
+		clone := *opts
+		clone.Server = ip
+		clone.TLS = ensureTLSServerName(clone.TLS, originalHost)
+		outbound.Options = &clone
+	case *option.Hysteria2OutboundOptions:
+		clone := *opts
+		clone.Server = ip
+		clone.TLS = ensureTLSServerName(clone.TLS, originalHost)
+		outbound.Options = &clone
+	case *option.TUICOutboundOptions:
+		clone := *opts
+		clone.Server = ip
+		clone.TLS = ensureTLSServerName(clone.TLS, originalHost)
 		outbound.Options = &clone
 	}
 	return outbound

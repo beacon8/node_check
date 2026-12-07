@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -35,6 +37,9 @@ type NodeChecker interface {
 	CheckURL() string
 	DNSAddress() string
 	SampleCount() int
+	// DialGuard 表示当前运行配置是否启用了拨号目标安全校验。
+	// Agent /info 会把它写入 capabilities.dial_guard，供第三方网关 fail closed。
+	DialGuard() bool
 }
 
 type ManagerOptions struct {
@@ -108,6 +113,14 @@ func NewManager(store *Store, options ManagerOptions) (*Manager, error) {
 
 // Submit 校验建单参数并立即返回 job_id；检测在后台进行。
 func (m *Manager) Submit(request JobRequest) (*Job, error) {
+	return m.SubmitWithKey(request, "")
+}
+
+// SubmitWithKey 支持可选的幂等键。key 为空时行为与 Submit 完全一致。
+func (m *Manager) SubmitWithKey(request JobRequest, key string) (*Job, error) {
+	if len(key) > 128 {
+		return nil, &ValidationError{Code: "invalid_idempotency_key", Message: "幂等键长度不能超过 128 个字符"}
+	}
 	if m.closed.Load() {
 		return nil, &ValidationError{Code: "agent_stopping", Message: "Agent 正在停止，暂不接受新任务"}
 	}
@@ -144,14 +157,35 @@ func (m *Manager) Submit(request JobRequest) (*Job, error) {
 		CreatedAt:   now,
 		Results:     []Result{},
 	}
-	if err := m.store.CreateJob(job); err != nil {
+	existingID, conflict, err := m.store.CreateJobIdempotent(job, key, hashJobRequest(request.Nodes, mode, concurrency))
+	if err != nil {
 		return nil, err
+	}
+	if conflict {
+		return nil, &ValidationError{Code: "idempotency_conflict", Message: "同一幂等键对应了不同的请求内容"}
+	}
+	if existingID != "" {
+		existing, getErr := m.store.GetJob(existingID)
+		if getErr != nil {
+			return nil, getErr
+		}
+		return existing, nil
 	}
 
 	nodes := append([]string(nil), request.Nodes...)
 	m.wg.Add(1)
 	go m.run(job.ID, nodes, mode, concurrency)
 	return job, nil
+}
+
+func hashJobRequest(nodes []string, mode Mode, concurrency int) string {
+	hash := sha256.New()
+	for _, node := range nodes {
+		_, _ = hash.Write([]byte(node))
+		_, _ = hash.Write([]byte{0})
+	}
+	_, _ = fmt.Fprintf(hash, "|%s|%d", mode, concurrency)
+	return hex.EncodeToString(hash.Sum(nil))
 }
 
 func (m *Manager) run(jobID string, nodes []string, mode Mode, concurrency int) {
@@ -266,6 +300,8 @@ func (m *Manager) checkOne(ctx context.Context, t task, mode Mode) (result Resul
 	}
 
 	result.Protocol = node.Protocol
+	result.Transport = node.Transport
+	result.Security = node.Security
 	result.Name = node.Name
 	result.Server = node.Server
 	result.Port = node.Port
@@ -273,13 +309,27 @@ func (m *Manager) checkOne(ctx context.Context, t task, mode Mode) (result Resul
 	result.OK = true
 
 	if mode == ModeTCP || mode == ModeBoth {
-		checked := m.checker.TCP(ctx, node)
-		detail := toDetail(checked)
-		result.TCP = &detail
-		if !checked.OK {
-			result.OK = false
-			result.ErrorCode = checked.ErrorCode
-			result.Error = checked.Error
+		if node.UDPOnly {
+			detail := CheckDetail{
+				OK:        false,
+				ErrorCode: CodeNotApplicable,
+				Error:     "UDP 型协议不支持 TCP 检测",
+			}
+			result.TCP = &detail
+			if mode == ModeTCP {
+				result.OK = false
+				result.ErrorCode = CodeNotApplicable
+				result.Error = detail.Error
+			}
+		} else {
+			checked := m.checker.TCP(ctx, node)
+			detail := toDetail(checked)
+			result.TCP = &detail
+			if !checked.OK {
+				result.OK = false
+				result.ErrorCode = checked.ErrorCode
+				result.Error = checked.Error
+			}
 		}
 	}
 	if mode == ModeProxy || mode == ModeBoth {
@@ -288,7 +338,7 @@ func (m *Manager) checkOne(ctx context.Context, t task, mode Mode) (result Resul
 		result.Proxy = &detail
 		if !checked.OK {
 			result.OK = false
-			if result.ErrorCode == "" {
+			if result.ErrorCode == "" || result.ErrorCode == CodeNotApplicable {
 				result.ErrorCode = checked.ErrorCode
 				result.Error = checked.Error
 			}

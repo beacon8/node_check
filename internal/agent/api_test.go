@@ -234,3 +234,99 @@ func TestStoreReconcileInterrupted(t *testing.T) {
 		}
 	}
 }
+
+func doJSONWithHeaders(t *testing.T, method, url, token string, body any, headers map[string]string) (*http.Response, []byte) {
+	t.Helper()
+	var reader io.Reader
+	if body != nil {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		reader = bytes.NewReader(encoded)
+	}
+	request, err := http.NewRequest(method, url, reader)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	for key, value := range headers {
+		request.Header.Set(key, value)
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatalf("do: %v", err)
+	}
+	defer response.Body.Close()
+	payload, _ := io.ReadAll(response.Body)
+	return response, payload
+}
+
+func TestAPIIdempotencyKey(t *testing.T) {
+	httpServer, _, token := newTestAPI(t)
+	body := map[string]any{
+		"nodes": []string{"socks5://127.0.0.1:1080#a"},
+		"mode":  "tcp",
+	}
+	response, payload := doJSONWithHeaders(t, http.MethodPost, httpServer.URL+"/api/v1/jobs", token, body, map[string]string{"Idempotency-Key": "check-1"})
+	if response.StatusCode != http.StatusAccepted {
+		t.Fatalf("first status = %d body=%s", response.StatusCode, payload)
+	}
+	var first Job
+	_ = json.Unmarshal(payload, &first)
+
+	response, payload = doJSONWithHeaders(t, http.MethodPost, httpServer.URL+"/api/v1/jobs", token, body, map[string]string{"Idempotency-Key": "check-1"})
+	if response.StatusCode != http.StatusAccepted {
+		t.Fatalf("repeat status = %d body=%s", response.StatusCode, payload)
+	}
+	var second Job
+	_ = json.Unmarshal(payload, &second)
+	if first.ID != second.ID {
+		t.Fatalf("idempotent job id changed: %s != %s", first.ID, second.ID)
+	}
+
+	changed := map[string]any{
+		"nodes": []string{"socks5://127.0.0.1:1080#a"},
+		"mode":  "proxy",
+	}
+	response, payload = doJSONWithHeaders(t, http.MethodPost, httpServer.URL+"/api/v1/jobs", token, changed, map[string]string{"Idempotency-Key": "check-1"})
+	if response.StatusCode != http.StatusConflict {
+		t.Fatalf("changed body status = %d body=%s", response.StatusCode, payload)
+	}
+	if !strings.Contains(string(payload), "idempotency_conflict") {
+		t.Fatalf("changed body payload = %s", payload)
+	}
+}
+
+func TestInfoIncludesCapabilities(t *testing.T) {
+	httpServer, _, token := newTestAPI(t)
+	_, payload := doJSON(t, http.MethodGet, httpServer.URL+"/api/v1/info", token, nil)
+	text := string(payload)
+	for _, want := range []string{`"capabilities"`, `"sing_box_version":"1.14.4"`, `"dial_guard":true`, `"anytls"`, `"hysteria2"`, `"tuic"`, `"tcp_applicable":false`} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("info missing %s: %s", want, text)
+		}
+	}
+}
+
+type noGuardChecker struct{ *fakeChecker }
+
+func (n noGuardChecker) DialGuard() bool { return false }
+
+func TestInfoDialGuardReflectsRuntimeConfig(t *testing.T) {
+	manager, _ := newTestManager(t, noGuardChecker{&fakeChecker{delay: 10 * time.Millisecond}})
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	server, err := NewServer(manager, "test-token", "test", logger)
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+	httpServer := httptest.NewServer(server.Handler())
+	t.Cleanup(httpServer.Close)
+	_, payload := doJSON(t, http.MethodGet, httpServer.URL+"/api/v1/info", "test-token", nil)
+	if !strings.Contains(string(payload), `"dial_guard":false`) {
+		t.Fatalf("/info must reflect effective dial_guard=false: %s", payload)
+	}
+}

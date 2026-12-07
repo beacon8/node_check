@@ -97,6 +97,10 @@ func parseVMess(index int, raw string) (*Node, *ParseError) {
 		})
 	}
 
+	tlsMode := "none"
+	if tlsField == "tls" {
+		tlsMode = "tls"
+	}
 	params := vmessParams{
 		host:           host,
 		port:           port,
@@ -107,6 +111,7 @@ func parseVMess(index int, raw string) (*Node, *ParseError) {
 		network:        network,
 		headerType:     headerType,
 		tls:            tlsOptions,
+		tlsMode:        tlsMode,
 		packetEncoding: packetEncoding,
 		name:           mapString(fields, "ps"),
 		nameFallback:   nameFromFragment,
@@ -196,6 +201,10 @@ func parseVMessURI(index int, raw string) (*Node, *ParseError) {
 		return nil, errInvalid("暂不支持 VMess 安全类型：%s", security)
 	}
 
+	tlsMode := "none"
+	if security == "tls" || security == "reality" {
+		tlsMode = security
+	}
 	params := vmessParams{
 		host:           host,
 		port:           port,
@@ -206,6 +215,7 @@ func parseVMessURI(index int, raw string) (*Node, *ParseError) {
 		network:        network,
 		headerType:     headerType,
 		tls:            tlsOptions,
+		tlsMode:        tlsMode,
 		packetEncoding: packetEncoding,
 		name:           u.Fragment,
 	}
@@ -225,6 +235,7 @@ type vmessParams struct {
 	network        string
 	headerType     string
 	tls            *option.OutboundTLSOptions
+	tlsMode        string
 	transport      *option.V2RayTransportOptions
 	packetEncoding string
 	name           string
@@ -276,12 +287,14 @@ func buildVMessNode(index int, raw string, p vmessParams) (*Node, *ParseError) {
 		name = sanitizeName(p.nameFallback, p.uuidText, p.parsedUUID.String())
 	}
 	return &Node{
-		Index:    index,
-		Protocol: ProtocolVMess,
-		Name:     name,
-		Server:   p.host,
-		Port:     p.port,
-		Redacted: buildRedacted(ProtocolVMess, p.host, p.port, true),
+		Index:     index,
+		Protocol:  ProtocolVMess,
+		Transport: transportType,
+		Security:  p.tlsMode,
+		Name:      name,
+		Server:    p.host,
+		Port:      p.port,
+		Redacted:  buildRedacted(ProtocolVMess, p.host, p.port, true),
 		Outbound: option.Outbound{
 			Type:    "vmess",
 			Tag:     "proxy",

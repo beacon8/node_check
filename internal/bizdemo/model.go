@@ -1,6 +1,10 @@
 package bizdemo
 
-import "time"
+import (
+	"time"
+
+	"nodecheck/internal/capability"
+)
 
 type User struct {
 	ID   string `json:"id"`
@@ -124,15 +128,19 @@ type JobView struct {
 
 // 以下为 Agent API 的 DTO，字段与 Agent 响应保持一致。
 type RemoteDetail struct {
-	OK        bool   `json:"ok"`
-	LatencyMS int64  `json:"latency_ms"`
-	ErrorCode string `json:"error_code,omitempty"`
-	Error     string `json:"error,omitempty"`
+	OK               bool   `json:"ok"`
+	LatencyMS        int64  `json:"latency_ms"`
+	ColdLatencyMS    int64  `json:"cold_latency_ms,omitempty"`
+	ReusedConnection bool   `json:"reused_connection,omitempty"`
+	ErrorCode        string `json:"error_code,omitempty"`
+	Error            string `json:"error,omitempty"`
 }
 
 type RemoteResult struct {
 	Index      int           `json:"index"`
 	Protocol   string        `json:"protocol,omitempty"`
+	Transport  string        `json:"transport,omitempty"`
+	Security   string        `json:"security,omitempty"`
 	Name       string        `json:"name,omitempty"`
 	Server     string        `json:"server,omitempty"`
 	Port       uint16        `json:"port,omitempty"`
@@ -166,4 +174,12 @@ type RemoteInfo struct {
 		Running int `json:"running"`
 		Queued  int `json:"queued"`
 	} `json:"jobs"`
+	Limits struct {
+		DefaultConcurrency int `json:"default_concurrency"`
+		MaxConcurrency     int `json:"max_concurrency"`
+		MaxNodesPerJob     int `json:"max_nodes_per_job"`
+	} `json:"limits"`
+	SupportedProtocols []string             `json:"supported_protocols"`
+	SupportedModes     []string             `json:"supported_modes"`
+	Capabilities       *capability.AgentSet `json:"capabilities,omitempty"`
 }

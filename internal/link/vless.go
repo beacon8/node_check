@@ -47,6 +47,9 @@ func parseVLESS(index int, raw string) (*Node, *ParseError) {
 	}
 
 	security := strings.ToLower(strings.TrimSpace(q.Get("security")))
+	if security == "" {
+		security = "none"
+	}
 	transportType := normalizeTransportType(q.Get("type"))
 	hostHeader := strings.TrimSpace(q.Get("host"))
 	switch transportType {
@@ -121,12 +124,14 @@ func parseVLESS(index int, raw string) (*Node, *ParseError) {
 
 	name := sanitizeName(u.Fragment, uuidText, parsedUUID.String())
 	return &Node{
-		Index:    index,
-		Protocol: ProtocolVLESS,
-		Name:     name,
-		Server:   host,
-		Port:     port,
-		Redacted: buildRedacted(ProtocolVLESS, host, port, true),
+		Index:     index,
+		Protocol:  ProtocolVLESS,
+		Transport: transportType,
+		Security:  security,
+		Name:      name,
+		Server:    host,
+		Port:      port,
+		Redacted:  buildRedacted(ProtocolVLESS, host, port, true),
 		Outbound: option.Outbound{
 			Type:    "vless",
 			Tag:     "proxy",

@@ -11,8 +11,11 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
+
+	"nodecheck/internal/capability"
 )
 
 type Server struct {
@@ -64,6 +67,13 @@ func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	checker := s.manager.Checker()
+	capabilities := capability.Snapshot()
+	capabilities.DialGuard = checker.DialGuard()
+	protocols := make([]string, 0, len(capabilities.Protocols))
+	for name := range capabilities.Protocols {
+		protocols = append(protocols, name)
+	}
+	sort.Strings(protocols)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"agent_id": s.manager.agentID,
 		"version":  s.version,
@@ -80,8 +90,9 @@ func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) {
 		"check_url":           checker.CheckURL(),
 		"dns_server":          checker.DNSAddress(),
 		"samples":             checker.SampleCount(),
-		"supported_protocols": []string{"vless", "vmess", "socks5"},
+		"supported_protocols": protocols,
 		"supported_modes":     []string{"tcp", "proxy", "both"},
+		"capabilities":        capabilities,
 	})
 }
 
@@ -99,11 +110,16 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "invalid_json", "请求体包含多余内容")
 		return
 	}
-	job, err := s.manager.Submit(request)
+	idempotencyKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	job, err := s.manager.SubmitWithKey(request, idempotencyKey)
 	if err != nil {
 		var validation *ValidationError
 		if errors.As(err, &validation) {
-			writeAPIError(w, http.StatusBadRequest, validation.Code, validation.Message)
+			status := http.StatusBadRequest
+			if validation.Code == "idempotency_conflict" {
+				status = http.StatusConflict
+			}
+			writeAPIError(w, status, validation.Code, validation.Message)
 			return
 		}
 		s.logger.Error("创建任务失败", "error", err)

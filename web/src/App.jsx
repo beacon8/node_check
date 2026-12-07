@@ -18,6 +18,7 @@ import {
   CloudServerOutlined,
   ExperimentOutlined,
   RadarChartOutlined,
+  SafetyCertificateOutlined,
   UnorderedListOutlined,
   UserOutlined,
 } from '@ant-design/icons';
@@ -29,6 +30,7 @@ import CreateJobForm from './components/CreateJobForm';
 import JobTable from './components/JobTable';
 import JobDetail from './components/JobDetail';
 import AgentManagement from './components/AgentManagement';
+import PartnerApps from './components/PartnerApps';
 
 dayjs.locale('zh-cn');
 
@@ -37,7 +39,7 @@ const { Text } = Typography;
 
 function initialTab() {
   const hash = window.location.hash.replace(/^#\/?/, '');
-  return ['admin-jobs', 'admin-agents'].includes(hash) ? hash : 'tasks';
+  return ['admin-jobs', 'admin-agents', 'admin-partner'].includes(hash) ? hash : 'tasks';
 }
 
 function AppContent() {
@@ -82,7 +84,8 @@ function AppContent() {
     const onHashChange = () => {
       const key = window.location.hash.replace(/^#\/?/, '');
       const allowed =
-        key === 'tasks' || (isAdmin && (key === 'admin-jobs' || key === 'admin-agents'));
+        key === 'tasks' ||
+        (isAdmin && (key === 'admin-jobs' || key === 'admin-agents' || key === 'admin-partner'));
       if (allowed) {
         setActiveKey(key);
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -163,6 +166,16 @@ function AppContent() {
             </Space>
           ),
           children: <AgentManagement user={user} />,
+        },
+        {
+          key: 'admin-partner',
+          label: (
+            <Space size={6}>
+              <SafetyCertificateOutlined />
+              <span>第三方应用</span>
+            </Space>
+          ),
+          children: <PartnerApps user={user} />,
         },
       );
     }

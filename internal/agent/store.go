@@ -74,6 +74,12 @@ CREATE TABLE IF NOT EXISTS results (
 );
 CREATE INDEX IF NOT EXISTS idx_results_job_seq ON results(job_id, seq);
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+	key TEXT PRIMARY KEY,
+	job_id TEXT NOT NULL,
+	request_hash TEXT NOT NULL,
+	created_at TEXT NOT NULL
+);
 `
 	_, err := s.db.Exec(schema)
 	if err != nil {
@@ -106,6 +112,50 @@ func (s *Store) CreateJob(job *Job) error {
 		return fmt.Errorf("保存任务失败: %w", err)
 	}
 	return nil
+}
+
+// CreateJobIdempotent 在同一个事务里创建任务并记录幂等键。
+// 同一个 key + 相同请求哈希返回已有 job；不同请求哈希返回 conflict。
+func (s *Store) CreateJobIdempotent(job *Job, key, requestHash string) (existingJobID string, conflict bool, err error) {
+	if key == "" {
+		if err = s.CreateJob(job); err != nil {
+			return "", false, err
+		}
+		return "", false, nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return "", false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var storedJobID, storedHash string
+	err = tx.QueryRow(`SELECT job_id, request_hash FROM idempotency_keys WHERE key = ?`, key).Scan(&storedJobID, &storedHash)
+	if err == nil {
+		if storedHash != requestHash {
+			return "", true, nil
+		}
+		return storedJobID, false, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return "", false, err
+	}
+	if _, err = tx.Exec(
+		`INSERT INTO jobs (id, agent_id, mode, concurrency, total, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		job.ID, job.AgentID, string(job.Mode), job.Concurrency, job.Total, job.Status, timeText(job.CreatedAt),
+	); err != nil {
+		return "", false, fmt.Errorf("保存任务失败: %w", err)
+	}
+	if _, err = tx.Exec(
+		`INSERT INTO idempotency_keys (key, job_id, request_hash, created_at) VALUES (?, ?, ?, ?)`,
+		key, job.ID, requestHash, timeText(job.CreatedAt),
+	); err != nil {
+		return "", false, fmt.Errorf("保存幂等键失败: %w", err)
+	}
+	if err = tx.Commit(); err != nil {
+		return "", false, err
+	}
+	return "", false, nil
 }
 
 func (s *Store) MarkRunning(jobID string, startedAt time.Time) error {

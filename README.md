@@ -6,6 +6,7 @@
 - 业务后端选择具体 Agent 后，建单、进度查询、结果读取都发往同一台 Agent，并持有 Agent 凭据。
 - 包含一个 **React 18 + Ant Design 5** 的演示控制台（`web/`），由业务对接示例同源托管，覆盖用户检测、任务/进度/逐条结果、管理员筛选与 Agent 管理。生产环境仍应把页面迁入现有业务系统；前端硬性要求见 [`agents.md`](agents.md)：必须使用 Ant Design（React 用 `antd`，Vue 用 `ant-design-vue`）。
 - 检测结果按原始输入序号返回；支持异步任务、增量查询、并发控制、失败分类和敏感信息脱敏。
+- 新增**第三方服务端 v1 API**：每应用独立 Bearer Key、管理员签发/轮换/撤销、限流、在途限制、幂等键、跨 Agent 调度、任务归属与能力矩阵；详见 [`docs/partner-api.md`](docs/partner-api.md)。
 - Agent 与示例后端均使用 Go + SQLite，单二进制部署。
 - 提供 Linux systemd 固定版本安装脚本（amd64/arm64、`with_utls`、SHA256、受限权限、重装保留状态、失败回滚）与 GitHub Release 构建流程。
 
@@ -20,12 +21,16 @@
 ```
 cmd/nodecheck-agent/      Agent 可执行程序
 cmd/nodecheck-bizdemo/    业务后端对接示例（非现有业务后台）
-internal/link/            VLESS / VMess / SOCKS5 分享链接解析、校验、脱敏
-internal/probe/           TCP 检测、sing-box 代理真连接检测
-internal/agent/           Agent 任务队列、SQLite 持久化、HTTP API
-internal/bizdemo/         示例业务后端：用户归属、Agent 管理、筛选、停用
-internal/testutil/        测试用本地 SOCKS5 / VLESS / VMess 受控服务
-web/                      React 18 + Ant Design 5 演示控制台（用户页 + 管理页）
+internal/link/            VLESS/VMess/SOCKS5/SS/HTTP(S)/Trojan/AnyTLS/Hysteria2/TUIC 链接解析、校验、脱敏
+internal/probe/           TCP 检测、sing-box 代理真连接检测、SSRF 目标校验
+internal/capability/      协议能力矩阵（/capabilities 与 Agent /info 共用）
+internal/netguard/        私网/回环/元数据/保留地址拒绝与 DNS rebinding 防护
+internal/agent/           Agent 任务队列、SQLite 持久化、HTTP API、可选幂等键
+internal/bizdemo/         示例业务后端 + 第三方 v1 API：Key、调度、归属、Agent 管理
+internal/testutil/        测试用本地 SOCKS5 / VLESS / VMess / SS / HTTP(S) / Trojan / AnyTLS 受控服务
+web/                      React 18 + Ant Design 5 演示控制台（用户页 + 管理页 + 第三方应用）
+docs/partner-api.md       第三方服务端 v1 调用文档
+deploy/                   第三方 API 公网 nginx 示例（只放行三个路由）
 install.sh                Linux systemd 安装/升级脚本（固定版本、SHA256、回滚）
 scripts/build-release.sh  Linux amd64/arm64 发行构建
 .github/workflows/        tag 触发的 GitHub Release 流程
@@ -101,6 +106,7 @@ ls dist/release/v0.3.0
 | `-max-concurrency` | `AGENT_MAX_CONCURRENCY` | `64` | 允许的最大并发数，超出返回 400 |
 | `-max-active-jobs` | `AGENT_MAX_ACTIVE_JOBS` | `4` | 同时执行的任务数，超出排队 |
 | `-max-nodes` | `AGENT_MAX_NODES` | `500` | 单任务最大节点数 |
+| `-allow-private-targets` | `AGENT_ALLOW_PRIVATE_TARGETS` | `false` | **仅受控测试**：允许拨号私网/回环目标；生产必须保持 false |
 | `-log-level` | `AGENT_LOG_LEVEL` | `info` | `debug/info/warn/error` |
 
 Bizdemo 新增安装相关配置：
@@ -110,6 +116,15 @@ Bizdemo 新增安装相关配置：
 | `-release-dir` | `BIZ_RELEASE_DIR` | `dist/release` | 本地发行目录；存在 `v<version>/install.sh` 时可通过本服务 `/downloads/` 提供下载 |
 | `-install-base-url` | `BIZ_INSTALL_BASE_URL` | 空 | 固定版本发行地址；设置后优先使用（如 GitHub Release 下载目录） |
 | `-install-listen` | `BIZ_INSTALL_LISTEN` | `127.0.0.1:8787` | 写入安装命令的 Agent 默认监听地址 |
+| `-partner-default-concurrency` | `BIZ_PARTNER_DEFAULT_CONCURRENCY` | `10` | 第三方检查默认父任务总节点并发 |
+| `-partner-max-concurrency` | `BIZ_PARTNER_MAX_CONCURRENCY` | `64` | 第三方检查允许的最大总并发 |
+| `-partner-max-nodes` | `BIZ_PARTNER_MAX_NODES` | `500` | 第三方检查单次最大节点数 |
+| `-partner-per-agent-nodes` | `BIZ_PARTNER_PER_AGENT_NODES` | `10` | 单个 Agent 同时在途节点上限 |
+| `-partner-health-interval` | `BIZ_PARTNER_HEALTH_INTERVAL` | `30s` | Agent 周期 `/info`/能力校验间隔 |
+| `-partner-poll-interval` | `BIZ_PARTNER_POLL_INTERVAL` | `500ms` | 子任务状态轮询间隔 |
+| `-partner-child-timeout` | `BIZ_PARTNER_CHILD_TIMEOUT` | `10m` | 子任务有界等待时间 |
+| `-partner-allow-private-targets` | `BIZ_PARTNER_ALLOW_PRIVATE_TARGETS` | `false` | **仅受控测试**：允许网关预校验私网/回环目标 |
+| `-partner-allow-unsafe-test-agents` | `BIZ_PARTNER_ALLOW_UNSAFE_TEST_AGENTS` | `false` | **仅受控测试**：允许 `dial_guard=false` 的 Agent 进第三方池；生产禁止 |
 
 **管理员新增 → 首次建单**：新增 Agent 时业务后端立即请求 `/api/v1/info` 并核对 `AGENT_ID`。失败原因会区分 `unreachable`、`timeout`、`dns_failure`、`tls_error`、`unauthorized`、`endpoint_not_found`、`agent_id_mismatch`、`invalid_response`、`agent_error` 等；验证失败的新 Agent 自动保持停用并显示安装命令。完成安装后点「测试连接」，通过后再手动启用，普通用户才能在选择列表里看到并首次建单。
 
@@ -197,16 +212,29 @@ sha256sum -c SHA256SUMS     # macOS 用 shasum -a 256 -c SHA256SUMS
 | VLESS | `vless://uuid@host:port?security=reality&pbk=...&sid=...&fp=chrome&sni=...` | 已用真实 Reality 节点端到端验证；必须使用 `make build`（带 `with_utls`），否则会报 uTLS 未包含 |
 | VMess（旧） | `vmess://<Base64(JSON)>`，JSON 字段 `add/port/id/aid/scy/net/host/path/tls/sni/ps` | 已验证 TCP、WS、WS+TLS；Base64 支持标准/URL-safe、有/无 padding |
 | VMess（新 URI） | `vmess://uuid@host:port?type=ws&security=tls&sni=...&packetEncoding=xudp#备注` | 已验证；支持与 VLESS 同风格 tls/reality 参数，`packetEncoding` 支持空/`xudp`/`packetaddr` |
+| Shadowsocks | `ss://<base64(method:password)>@host:port`、旧式 `ss://<base64(method:password@host:port)>` | 本地受控 sing-box SS 服务验证 AEAD TCP；插件写法返回 `invalid_link` |
+| HTTP | `http://[user:pass@]host:port` | 本地受控 HTTP CONNECT 代理验证，可选 Basic 认证 |
+| HTTPS | `https://[user:pass@]host:port?sni=...` | 本地受控 TLS HTTP CONNECT 代理验证 |
+| Trojan | `trojan://password@host:port?security=tls&sni=...` | 本地受控 sing-box Trojan TLS 服务验证；WS/gRPC 未端到端 |
+| AnyTLS | `anytls://password@host:port?sni=...` | 本地受控 sing-box AnyTLS 服务验证 |
+| Hysteria2 | `hysteria2://password@host:port?sni=...` | UDP/QUIC；TCP 返回 `not_applicable`，代理链路未端到端验证 |
+| TUIC | `tuic://uuid:password@host:port?congestion_control=bbr&sni=...` | UDP/QUIC；TCP 返回 `not_applicable`，代理链路未端到端验证 |
 
 当前解析器支持：
 
 - **VLESS**：`encryption=none`；`security=none/tls/reality`；`flow=xtls-rprx-vision`；传输 `tcp/ws/grpc/httpupgrade`；`sni`、`fp`、`alpn`、`allowInsecure`、`pbk`、`sid`、WS `host/path`、gRPC `serviceName`。
 - **VMess**：同时支持旧 Base64 JSON 和新 `vmess://uuid@host:port?...` URI；UUID、alterId、`auto/none/zero/aes-128-cfb/aes-128-gcm/chacha20-poly1305`；传输 `tcp/ws/grpc/httpupgrade`；`tls`/`reality`、`sni`、`alpn`、`fp`、`allowInsecure`、`packetEncoding`、WS `host/path`、gRPC `serviceName`。
 - **SOCKS5**：`socks5://` / `socks://`，可选认证，无 TLS。
+- **Shadowsocks**：SIP002 与旧式 Base64；常见 AEAD/stream method；插件不解析。
+- **HTTP/HTTPS**：HTTP CONNECT，可选 Basic 认证；HTTPS 为 TLS 包裹的代理入口。
+- **Trojan**：密码 + TLS；`type` 支持 `tcp/ws/grpc/httpupgrade`（后三者仅配置级）。
+- **AnyTLS**：密码 + TLS。
+- **Hysteria2**：密码 + TLS，UDP/QUIC；`obfs`/带宽参数解析。
+- **TUIC**：UUID + 密码 + TLS，UDP/QUIC；`congestion_control`/`udp_relay_mode` 解析。
 
-暂不支持：Trojan、Shadowsocks、Hysteria 等协议（返回 `unsupported_protocol`）；VLESS/VMess 的 KCP/QUIC 等传输（返回 `invalid_link` 并说明传输方式不支持）。未验证的写法不要当作已支持。
+暂不支持：未列出的协议（返回 `unsupported_protocol`）；VLESS/VMess 的 KCP/QUIC 等传输（返回 `invalid_link` 并说明传输方式不支持）；Shadowsocks 插件。未端到端验证的写法不要当作已支持。
 
-`grpc/httpupgrade` 已实现配置映射，但首版没有端到端验证，交付状态以 `agents.md` 为准。
+`grpc/httpupgrade`、VMess Reality、Hysteria2/TUIC 代理链路已实现解析/配置，但首版没有端到端验证；公开能力矩阵与 `agents.md` 会标为 `unverified`。
 
 ### 3.2 检测模式
 
@@ -239,7 +267,11 @@ sha256sum -c SHA256SUMS     # macOS 用 shasum -a 256 -c SHA256SUMS
 | `proxy_failed` | 代理握手、TLS、HTTP 请求失败，或测试网址返回 4xx/5xx | `proxy.error_code` / 顶层 |
 | `timeout` | TCP 或代理检测超时 | 对应子结果 / 顶层 |
 | `interrupted` | 进程停止/重启导致未完成（启动时会补结果） | 结果顶层 |
+| `not_applicable` | UDP 型协议不支持 TCP 检测 | 结果顶层 / `tcp` |
+| `blocked_target` | 入口为私网/回环/链路本地/元数据/保留地址，或 DNS 解析到这些地址 | 结果顶层 / 子结果 |
 | `internal_error` | 检测内部异常 | 结果顶层 |
+
+第三方 API 额外逐条错误码：`no_capable_agent`、`agent_unavailable`、`agent_unreachable`、`dispatch_uncertain`、`partner_interrupted`。
 
 顶层 `error_code` 在 `both` 模式下取第一个失败项；`tcp`/`proxy` 子对象始终保留各自实际结果，前端应优先展示子结果。
 
@@ -354,6 +386,47 @@ curl -sS "http://127.0.0.1:8787/api/v1/jobs/$JOB_ID" \
 }
 ```
 
+### 4.4 第三方服务端 API（v1）
+
+`nodecheck-bizdemo` 额外提供面向第三方服务端的版本化入口，完整文档见 [`docs/partner-api.md`](docs/partner-api.md)。与 `/api/v1/jobs` 相比，它增加了应用级 Key、限流、在途限制、幂等键、任务归属和跨 Agent 调度，现有 `/api/v1/jobs` 保持不变。
+
+| Method | Path | 说明 |
+| --- | --- | --- |
+| GET | `/api/v1/capabilities` | 应用 Key 鉴权；锁定的 sing-box 版本、实测/未验证格式、默认并发 |
+| POST | `/api/v1/node-checks` | Bearer 应用 Key；202 + `check_id`；`Idempotency-Key` 可选 |
+| GET | `/api/v1/node-checks/{check_id}` | 全局原始 `index`、进度、Agent 地区、脱敏逐条结果；跨应用 404 |
+| GET | `/api/v1/admin/partner-apps` | 管理员：应用列表、Key 前缀、限流/在途配置 |
+| POST | `/api/v1/admin/partner-apps` | 管理员：新增应用并签发 Key（明文只返回一次） |
+| PATCH | `/api/v1/admin/partner-apps/{id}` | 管理员：改名称/说明/启用/限流/在途上限 |
+| POST | `/api/v1/admin/partner-apps/{id}/keys` | 管理员：轮换 Key（旧 Key 撤销） |
+| POST | `/api/v1/admin/partner-apps/{id}/revoke` | 管理员：撤销全部有效 Key |
+| GET | `/api/v1/admin/partner-checks` | 管理员：全部第三方检查，可按应用/状态筛选 |
+
+创建检查示例：
+
+```bash
+curl -sS -X POST "http://127.0.0.1:8790/api/v1/node-checks" \
+  -H "Authorization: Bearer $PARTNER_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: demo-0001" \
+  -d '{"nodes":["socks5://user:pass@203.0.113.10:1080#HK"],"mode":"both"}'
+```
+
+调度不变量：
+
+- 每批默认总节点并发 **10**；`both` 每个节点占一个名额。
+- 只在“手动启用 + 最近一次 `/info`/`AGENT_ID`/能力校验成功”的 Agent 中随机起点轮转分配；单机在途节点有上限。
+- 故障 Agent 自动摘除，巡检恢复后自动回池；管理员手动停用优先。
+- 只调度 `capabilities.dial_guard=true` 的 Agent；没有能力快照/JSON 无效/`dial_guard=false`（含旧 v0.2.0、开了 `-allow-private-targets` 的测试机）一律不进入第三方池（fail closed）。`/info` 的 `dial_guard` 反映实际运行配置。
+- 无健康且合格 Agent 返回 `503 no_healthy_agent`；单协议缺能力逐条返回 `no_capable_agent`。
+- 子任务建单带幂等键；不确定接单时复用同一键重试，不向其他 Agent 重复派发；失联子任务有界收尾并标 `agent_unreachable`，与节点自身失败区分。
+- 同一波次并行观察各子任务：快组结果先可见，慢组不阻塞查询。
+- 网关不持久化原始节点链接；重启后未完成检查标记 `interrupted`，不会重放凭据。
+
+应用 Key 只存 SHA-256 哈希；管理员界面「第三方应用」可新增、轮换、撤销、启停，并在创建/轮换时一次性复制明文 Key。演示环境管理员接口仍用 `X-User-Id: admin`，生产必须替换为真实管理员会话。
+
+公网部署不要把演示管理接口直接暴露：`nodecheck-bizdemo` 绑定 loopback/内网，反向代理只放行 `/api/v1/capabilities`、`POST /api/v1/node-checks`、`GET /api/v1/node-checks/chk_<hex>` 三个路由，其余返回 404。可直接使用 [`deploy/nginx-partner-api.conf`](deploy/nginx-partner-api.conf) 与 [`deploy/README.md`](deploy/README.md)。
+
 ## 5. 业务后端对接要求
 
 现有业务系统后端应负责：
@@ -432,6 +505,9 @@ bash -n install.sh
 - 业务示例：选香港2后提交和查询都到香港2、跨用户读取返回 404、管理员按用户/Agent 筛选、运行中停用后旧任务完成、新任务 409、Agent 状态“未知 vs 零”。
 - Agent 校验：/info 成功后仍校验 AGENT_ID；区分 401/404/5xx/超时/无法连接/标识不匹配/非法响应；验证失败的新 Agent 强制停用，修正 Token 后测试成功仍需手动启用。
 - 安装闭环：安装命令不含 Token、`/downloads/` 公开只读且无目录索引/路径穿越、非管理员不可获取；systemd 临时 Linux 实测安装、重装保留 AGENT_ID/Token/SQLite、SHA256 失败/版本不符/启动失败均保留旧服务。
+- 第三方 v1：应用 Key 哈希存储/轮换/撤销、`/capabilities` 需 Key、跨应用 404、限流、在途限制、幂等冲突、混合输入逐条失败、无健康 Agent 503、缺能力逐条报告、手动停用优先、巡检摘除/恢复、全局序号、多 Agent 总并发 10、并行子任务快组先可见、真实代理路径、Agent 查询故障与节点失败区分、重启有界收尾不重派。
+- fail closed：无能力快照/JSON 无效/`dial_guard=false` 的 Agent 不会被第三方调度；原 `/api/v1/jobs` 仍按管理员选择正常转发。
+- 新协议：SS/HTTP/HTTPS/Trojan/AnyTLS 本地受控 sing-box 服务端到端；Hysteria2/TUIC 解析与能力矩阵标 `unverified`；私网/回环目标默认拒绝。
 
 实际执行结果与验收场景 1-5 的记录见 [`agents.md`](agents.md)。
 
@@ -456,6 +532,7 @@ cd ..
 - **全部任务（管理员）**：任务表格，按用户和具体 Agent 筛选，可分页查看；详情与用户端一致。
 - **Agent 管理（管理员）**：Agent 表格展示启用状态、当前可达性、最近检查结果、最近成功联系时间、运行/排队数；不可达时任务数显示“未知”（`null`，不是 0）；支持测试连接、新增/编辑、启用/停用。停用有二次确认并说明旧任务会继续运行。
 - **安装闭环**：新增 Agent 后自动弹出安装/验证弹窗；已有 Agent 行内「安装」可再次获取命令。命令不含 Token，目标终端隐藏输入；验证失败区分原因并引导先安装再测试，验证通过但停用时提供手动启用按钮。
+- **第三方应用**：管理员可新增应用、查看有效 Key 前缀/最近使用、设置每分钟请求与在途上限、轮换或撤销 Key、启停应用；创建/轮换时明文 Key 只显示一次并提供复制。
 - 顶部“演示身份”切换 Alice / Bob / 管理员，仅用于模拟现有业务系统登录；正式接入必须替换为真实登录态和权限中间件。
 
 开发模式：

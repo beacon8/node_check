@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-var shareLinkPattern = regexp.MustCompile(`(?i)\b(vless|vmess|socks5|socks)://\S+`)
+var shareLinkPattern = regexp.MustCompile(`(?i)\b(vless|vmess|socks5|socks|ss|shadowsocks|http|https|trojan|anytls|hysteria2|hy2|tuic)://\S+`)
 
 // Sanitize 从错误信息中移除原始链接、UUID、密码等敏感内容，并限制长度。
 // 所有对外错误信息必须经过此方法。
