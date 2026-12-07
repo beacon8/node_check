@@ -8,7 +8,7 @@
 set -Eeuo pipefail
 umask 077
 
-DEFAULT_VERSION="0.2.0"
+DEFAULT_VERSION="0.3.0"
 DEFAULT_REPO=""
 
 SERVICE="nodecheck-agent"
@@ -33,7 +33,7 @@ die() { printf '[nodecheck] 错误：%s\n' "$*" >&2; exit 1; }
 usage() {
 	cat <<'USAGE'
 用法：
-  sudo bash install.sh --version 0.2.0 --base-url <固定版本发行目录> --agent-id <AGENT_ID> [--listen 127.0.0.1:8787]
+  sudo bash install.sh --version 0.3.0 --base-url <固定版本发行目录> --agent-id <AGENT_ID> [--listen 127.0.0.1:8787]
 
 参数：
   --version   固定版本号（必须与二进制和发行目录一致），默认脚本内置版本

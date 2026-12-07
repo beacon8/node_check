@@ -12,7 +12,7 @@ import (
 	"nodecheck/internal/bizdemo"
 )
 
-var version = "0.2.0"
+var version = "0.3.0"
 
 func main() {
 	if err := run(); err != nil {
@@ -26,7 +26,7 @@ func run() error {
 	dbPath := flag.String("db", envOr("BIZ_DB", "data/biz.db"), "SQLite 文件路径")
 	webDir := flag.String("web", envOr("BIZ_WEB", "web/dist"), "前端构建产物目录（为空则仅提供 API）")
 	releaseDir := flag.String("release-dir", envOr("BIZ_RELEASE_DIR", "dist/release"), "安装命令使用的本地发行目录（含 v<version>/install.sh）")
-	installBaseURL := flag.String("install-base-url", envOr("BIZ_INSTALL_BASE_URL", ""), "固定版本的发行地址（如 GitHub Release v0.2.0 下载目录）；为空时尝试用本机 /downloads")
+	installBaseURL := flag.String("install-base-url", envOr("BIZ_INSTALL_BASE_URL", ""), "固定版本的发行地址（如 GitHub Release v0.3.0 下载目录）；为空时尝试用本机 /downloads")
 	installListen := flag.String("install-listen", envOr("BIZ_INSTALL_LISTEN", "127.0.0.1:8787"), "安装命令写入的 Agent 默认监听地址")
 	logLevel := flag.String("log-level", envOr("BIZ_LOG_LEVEL", "info"), "日志级别")
 	flag.Parse()

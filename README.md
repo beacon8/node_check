@@ -68,12 +68,12 @@ make build
 
 也可以使用 `make build-all` 一次构建前端和两个后端二进制。
 
-`make build` 通过 `-ldflags` 注入 `VERSION`（默认 `0.2.0`），`./bin/nodecheck-agent -version` 可确认版本。构建 Linux 固定版本发行资产：
+`make build` 通过 `-ldflags` 注入 `VERSION`（默认 `0.3.0`），`./bin/nodecheck-agent -version` 可确认版本。构建 Linux 固定版本发行资产：
 
 ```bash
-make release VERSION=0.2.0
-make release-verify VERSION=0.2.0
-ls dist/release/v0.2.0
+make release VERSION=0.3.0
+make release-verify VERSION=0.3.0
+ls dist/release/v0.3.0
 # install.sh
 # nodecheck-agent-linux-amd64.tar.gz
 # nodecheck-agent-linux-arm64.tar.gz
@@ -134,10 +134,10 @@ Bizdemo 新增安装相关配置：
 管理员在「Agent 管理」新增 Agent 成功后会自动显示一键安装命令；已有 Agent 可在行内点「安装」再次获取。命令示例（Token 不在命令中）：
 
 ```bash
-curl -fsSL 'https://github.com/beacon8/node_check/releases/download/v0.2.0/install.sh' -o /tmp/nodecheck-install.sh \
+curl -fsSL 'https://github.com/beacon8/node_check/releases/download/v0.3.0/install.sh' -o /tmp/nodecheck-install.sh \
   && sudo bash /tmp/nodecheck-install.sh \
-       --version '0.2.0' \
-       --base-url 'https://github.com/beacon8/node_check/releases/download/v0.2.0' \
+       --version '0.3.0' \
+       --base-url 'https://github.com/beacon8/node_check/releases/download/v0.3.0' \
        --agent-id 'hk-2' \
        --listen '127.0.0.1:8787'
 ```
@@ -171,14 +171,14 @@ sudo systemctl restart nodecheck-agent
 
 - 数据目录不在回滚范围内，也不会被删除；如需彻底卸载，先备份 `agent.db` 再手工删除 unit、`/etc/nodecheck-agent`、`/opt/nodecheck-agent` 和 `/var/lib/nodecheck-agent`。首版不提供自动卸载。
 
-**GitHub Release**：推送 `v0.2.0` 形式的 tag 会触发 `.github/workflows/release.yml`，在 Ubuntu 上跑 `with_utls` 测试、构建双架构资产、校验 SHA256 并创建 Release。也可本地执行 `VERSION=0.2.0 REPO=beacon8/node_check ./scripts/build-release.sh` 后手工上传。远端为 **https://github.com/beacon8/node_check**（public）；`v0.2.0` 已通过 Actions 发布：**https://github.com/beacon8/node_check/releases/tag/v0.2.0**。请以 Release 页面的 `SHA256SUMS` 为准，不要使用本地临时构建的哈希。
+**GitHub Release**：推送 `v0.3.0` 形式的 tag 会触发 `.github/workflows/release.yml`，在 Ubuntu 上跑 `with_utls` 测试、构建双架构资产、校验 SHA256 并创建 Release。也可本地执行 `VERSION=0.3.0 REPO=beacon8/node_check ./scripts/build-release.sh` 后手工上传。远端为 **https://github.com/beacon8/node_check**（public）；`v0.3.0` 已通过 Actions 发布：**https://github.com/beacon8/node_check/releases/tag/v0.3.0**。请以 Release 页面的 `SHA256SUMS` 为准，不要使用本地临时构建的哈希。
 
 公开仓库的 Release 资产可直接被目标机 `curl` 下载；私有仓库的 Release 资产需要认证，安装脚本本身不读取 GitHub 凭据，私有场景应改为内网分发或由管理员先下载再执行本地 `install.sh`。
 
 下载后应验证：
 
 ```bash
-cd dist/release/v0.2.0
+cd dist/release/v0.3.0
 sha256sum -c SHA256SUMS     # macOS 用 shasum -a 256 -c SHA256SUMS
 ```
 
@@ -343,7 +343,7 @@ curl -sS "http://127.0.0.1:8787/api/v1/jobs/$JOB_ID" \
 ```json
 {
   "agent_id": "hk-2",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "jobs": {"running": 1, "queued": 2},
   "limits": {"default_concurrency": 5, "max_concurrency": 64, "max_nodes_per_job": 500},
   "check_url": "http://cp.cloudflare.com/generate_204",
@@ -413,8 +413,8 @@ make test                 # 已带 with_utls
 make race                 # 已带 with_utls
 make vet                  # 已带 with_utls
 cd web && npm run build
-make release VERSION=0.2.0
-make release-verify VERSION=0.2.0
+make release VERSION=0.3.0
+make release-verify VERSION=0.3.0
 bash -n install.sh
 # 手工执行时等价于：
 # go test -tags with_utls ./...

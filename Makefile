@@ -2,7 +2,7 @@
 
 # Reality / uTLS 需要 sing-box 的 with_utls 构建标签；默认所有二进制和测试都带上。
 GO_TAGS ?= with_utls
-VERSION ?= 0.2.0
+VERSION ?= 0.3.0
 LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
 build:
