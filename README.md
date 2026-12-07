@@ -134,10 +134,10 @@ Bizdemo 新增安装相关配置：
 管理员在「Agent 管理」新增 Agent 成功后会自动显示一键安装命令；已有 Agent 可在行内点「安装」再次获取。命令示例（Token 不在命令中）：
 
 ```bash
-curl -fsSL 'https://github.com/OWNER/REPO/releases/download/v0.2.0/install.sh' -o /tmp/nodecheck-install.sh \
+curl -fsSL 'https://github.com/beacon8/node_check/releases/download/v0.2.0/install.sh' -o /tmp/nodecheck-install.sh \
   && sudo bash /tmp/nodecheck-install.sh \
        --version '0.2.0' \
-       --base-url 'https://github.com/OWNER/REPO/releases/download/v0.2.0' \
+       --base-url 'https://github.com/beacon8/node_check/releases/download/v0.2.0' \
        --agent-id 'hk-2' \
        --listen '127.0.0.1:8787'
 ```
@@ -171,7 +171,7 @@ sudo systemctl restart nodecheck-agent
 
 - 数据目录不在回滚范围内，也不会被删除；如需彻底卸载，先备份 `agent.db` 再手工删除 unit、`/etc/nodecheck-agent`、`/opt/nodecheck-agent` 和 `/var/lib/nodecheck-agent`。首版不提供自动卸载。
 
-**GitHub Release**：推送 `v0.2.0` 形式的 tag 会触发 `.github/workflows/release.yml`，在 Ubuntu 上跑 `with_utls` 测试、构建双架构资产、校验 SHA256 并创建 Release。也可本地执行 `VERSION=0.2.0 REPO=owner/repo ./scripts/build-release.sh` 后手工上传。当前工作区尚未配置 Git 远端；确定 `owner/repo` 和可见性后再推送并触发 Release，不要用生产 Token 做测试。
+**GitHub Release**：推送 `v0.2.0` 形式的 tag 会触发 `.github/workflows/release.yml`，在 Ubuntu 上跑 `with_utls` 测试、构建双架构资产、校验 SHA256 并创建 Release。也可本地执行 `VERSION=0.2.0 REPO=beacon8/node_check ./scripts/build-release.sh` 后手工上传。远端为 **https://github.com/beacon8/node_check**（public）；推送 `v0.2.0` tag 后由 Actions 构建并发布 Release。发布后请以 Release 页面的 `SHA256SUMS` 为准，不要使用本地临时构建的哈希。
 
 公开仓库的 Release 资产可直接被目标机 `curl` 下载；私有仓库的 Release 资产需要认证，安装脚本本身不读取 GitHub 凭据，私有场景应改为内网分发或由管理员先下载再执行本地 `install.sh`。
 

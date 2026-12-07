@@ -3,7 +3,7 @@
 > 本文件是后续开发 Agent 的唯一进度入口。开始任何工作前先读本文件，核对仓库实际状态，再接着上次进度做；不要凭记忆假定已完成。
 
 - 最后更新：2026-12-08 05:40 CST
-- 当前阶段：阶段 6（管理员新增→安装→验证→手动启用→首次建单闭环、Linux systemd 发行；GitHub 远端/Release 待确定）
+- 当前阶段：阶段 6（管理员新增→安装→验证→手动启用→首次建单闭环、Linux systemd 发行；GitHub `beacon8/node_check` Release 验证进行中）
 - 工作区：`node_check`（首次检查时为空目录，不是 Git 仓库，也没有已有业务系统代码）
 
 ## 一、项目目标
@@ -283,9 +283,9 @@
   - 临时 Linux（Debian 12 + systemd，Docker privileged）arm64 实测：安装成功；重装后 `AGENT_ID=hk-docker`、Token、DB inode 与权限保留；篡改 tarball 的 SHA256、版本号不符、启动端口冲突三种失败都保持旧服务 active 且健康；变更 AGENT_ID 被拒绝；`systemctl status` 正常，`/health` 与 `/info` 返回 0.2.0。
   - amd64 临时 Linux（Docker qemu）实测：安装、重装保留 `AGENT_ID=hk-amd64`/Token、systemd active、`/health` 版本 0.2.0；业务后台新增并校验通过，TCP 首单成功（1ms）。
   - 业务闭环：用 Docker 中的真实 systemd Agent 在业务管理 API 新增 `hk-docker`，新增时 `/info`+`AGENT_ID` 验证通过、可获取安装命令。浏览器实测：管理员新增 `hk-ui`（验证通过）；新增不可达 `hk-missing`（自动停用、显示 `unreachable` 与安装命令、测试连接仍失败）；停用 `hk-ui` 后测试连接弹出“验证通过但停用”，点击“手动启用”；切回 Alice 选 `香港 UI` 提交 TCP 首单，详情完成 `1/1`、结果“可用”。本机 Python SOCKS mock 的代理链路仍有已知半关闭问题，故首单用 TCP 验证流转。
-  - 构建产物：`dist/release/v0.2.0/` 的 amd64/arm64 tar.gz 均为静态 ELF；`shasum -a 256 -c SHA256SUMS` 通过；arm64 与 amd64 均从该发行目录安装成功。SHA 见交付报告；Release 未发布，真实 GitHub 下载未验证。
-- 实际结果：管理员新增→验证/安装命令→测试→手动启用→首次建单闭环可用；systemd 安装/重装/回滚已在 amd64 与 arm64 临时 Linux 实测。GitHub 远端未配置，未推送/未发布 Release，真实 GitHub 下载未验证。
-- 剩余：确定 GitHub `owner/repo` 与可见性后推送、打 `v0.2.0` tag、验证 Release 真实下载；生产仍需替换 `X-User-Id`、加密存储 Token、接入现有前端/登录权限。
+  - 构建产物：`dist/release/v0.2.0/` 的 amd64/arm64 tar.gz 均为静态 ELF；`shasum -a 256 -c SHA256SUMS` 通过；arm64 与 amd64 均从该发行目录安装成功。SHA 见交付报告；GitHub Release 发布/真实下载验证进行中。
+- 实际结果：管理员新增→验证/安装命令→测试→手动启用→首次建单闭环可用；systemd 安装/重装/回滚已在 amd64 与 arm64 临时 Linux 实测。GitHub 远端确认为 `beacon8/node_check`，Release 发布/真实下载验证进行中。
+- 剩余：推送 `v0.2.0` 并验证 Release 真实下载；生产仍需替换 `X-User-Id`、加密存储 Token、接入现有前端/登录权限。
 - 技术决定：新 Agent 验证失败时强制 `enabled=false`，不自动启用；安装命令的 Token 输入使用 `read -s`（优先 `/dev/tty`，无 TTY 回退 stdin），不使用 `curl | bash`；发行脚本注入固定版本，安装脚本同时校验二进制版本和 `/info` 版本；回滚备份放 `/var/backups/nodecheck-agent/<时间戳>`，数据目录不在回滚范围。
 
 ## 七、验收场景实际结果
@@ -303,7 +303,7 @@
 - **演示前端已实现，生产仍需迁入**：`web/` 已用 React 18 + antd 5 完成用户检测、任务/进度/结果、管理员筛选和 Agent 管理页，并由示例后端同源托管；生产应迁入现有业务系统前端仓库，复用其路由、主题、构建和部署规范。
 - **登录与权限未联调**：演示前端和业务示例通过 `X-User-Id` 模拟身份，必须替换为现有业务系统会话/权限中间件；任务归属校验逻辑可复用 `internal/bizdemo/server.go`。
 - **生产化事项**：Agent Token 在示例库中明文保存，生产需按现有规范加密；Agent 应置于内网/TLS 反代后；需补充任务历史清理策略和监控。
-- **发行未完成**：本工作区没有 Git 远端，未推送、未创建 GitHub Release；`install.sh` 和本地 SHA256 已验证，但“从 GitHub Release 真实下载”仍待 owner/repo 与可见性确认。
+- **发行状态**：远端已确认为 `beacon8/node_check`（public）；`install.sh` 和本地 SHA256 已验证，正在推送 `v0.2.0` 并验证真实 GitHub Release 下载。
 - **架构实测差异**：amd64/arm64 Linux systemd 均已运行时实测首次安装与首单；arm64 还实测了重装、SHA/版本/启动失败回滚；amd64 重装已复测，回滚路径未在 amd64 重复跑。
 - **DNS 缓存**：固定 5 分钟、优先 IPv4、取首个地址，未做 TTL 化和多 A 记录失败切换。
 - **Understand 图谱**：已生成 `.ua/knowledge-graph.json` 并可本地浏览；节点摘要为结构提取 + 归纳，不是逐文件 LLM 审计；dashboard 依赖本机插件构建产物。
@@ -315,7 +315,7 @@
 
 上一版“下一步”1-7（链接解析、检测、Agent API、业务示例、验收、README）均已完成；阶段 6 完成管理员安装闭环和 Linux 发行工程。剩余：
 
-1. **GitHub 远端与 Release**：确认 `owner/repo` 和仓库可见性后 `git remote add origin ...`、推送 `main` 与 `v0.2.0` tag；等待 Actions 完成，下载 Release 资产执行 `sha256sum -c SHA256SUMS`，并用 `install.sh` 从真实 GitHub URL 安装到临时 Linux 验证。目标未确认前不要猜仓库。
+1. **GitHub Release 验证（进行中）**：远端 `beacon8/node_check`（public）；推送 `main` 与 `v0.2.0` tag，等待 Actions 完成，下载 Release 资产执行 `sha256sum -c SHA256SUMS`，并用 `install.sh` 从真实 GitHub URL 安装到临时 Linux 验证。
 2. **前端页面迁入**：把 `web/` 的演示页面迁入现有业务系统的 React + antd 或 Vue + ant-design-vue 工程：
    - 用户：服务器选择、节点多行输入、模式/并发表单、任务列表、进度轮询、按 `index` 更新的逐条结果表。
    - 管理员：全部任务表格 + 用户/Agent 筛选、Agent 新增/编辑弹窗、测试连接、启停开关、可达性/最近检查/任务数（未知显示“—”而非 0）。
